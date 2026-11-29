@@ -131,7 +131,23 @@ module Astro {
             nextMin = 1;
         }
 
-        // Lunar periodic ephemeris: phase, local hour angle, apparent altitude.
+        // Next Solstice / Equinox countdown via 1-step Newton refinement on solar
+        // apparent ecliptic longitude (90 degJun SOL, 180 Sep EQU, 270 Dec SOL, 360 Mar EQU).
+        var seasonQuad = (sunLon / 90.0d).toNumber() % 4;
+        var targetLon = (seasonQuad + 1) * 90.0d;
+        var isSolstice = (seasonQuad == 0 || seasonQuad == 2);
+        var dtSeason0 = w360(targetLon - sunLon) / 0.98564736d;
+        var dSeason1 = d + dtSeason0;
+        var gSeason1 = w360(357.529d + 0.98560028d * dSeason1);
+        var qSeason1 = w360(280.459d + 0.98564736d * dSeason1);
+        var lonSeason1 = w360(qSeason1 + 1.915d * sind(gSeason1) + 0.020d * sind(2.0d * gSeason1));
+        var seasonSpd = 0.98564736d + 0.03342d * cosd(gSeason1);
+        var seasonDaysF = dtSeason0 + w180(targetLon - lonSeason1) / seasonSpd;
+        if (seasonDaysF < 0.0d) {
+            seasonDaysF = 0.0d;
+        }
+
+        // Lunar periodic ephemeris: phase, local hour angle, apparent altitude, next syzygy.
         var lunar = Lunar.position(unix, lat, lon);
 
         return {
@@ -141,6 +157,9 @@ module Astro {
             :trueMin => (trueH * 60.0d).toNumber() % 1440,
             :meanMin => (meanH * 60.0d).toNumber() % 1440,
             :solarOffsetSec => offsetSec,
+            :seasonIsSol => isSolstice,
+            :seasonQuad => seasonQuad,
+            :seasonDays => Fmt.round(seasonDaysF),
             :hRise => hRise.toFloat(),
             :hGold => hGold.toFloat(),
             :hCivil => hCivil.toFloat(),
@@ -157,6 +176,7 @@ module Astro {
             :moonAz => lunar[:azimuth],
             :illum => lunar[:illumination],
             :waxing => lunar[:waxing],
+            :syzygyDays => Fmt.round(lunar[:syzygyDays] as Float),
             :south => lat < 0.0
         };
     }

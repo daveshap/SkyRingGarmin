@@ -23,8 +23,13 @@ module Pal {
     const PEAK_TEXT = 0xFFE0A0;
     const ALT_ICON = 0xD9A95C;    // current sun elevation in the solar line
     const ALT_TEXT = 0xFFE0A0;
-    const MOON_LIT = 0xE4E6F6;
-    const MOON_DARK = 0x262940;
+    const SEASON_ICE = 0x7FD4FF;  // winter solstice sky-ice label accent
+    const LUNAR_LABEL = 0xC9B8FF; // lavender-silver FULL / NEW syzygy label
+    const MOON_LIT = 0xFAFCFF;      // luminous pearl-white Moon above horizon
+    const MOON_LIT_DOWN = 0xCDD6F2; // readable cool silver-lavender Moon below horizon (~82%)
+    const MOON_DARK = 0x1E2238;     // deep lunar mare shadow for clear phase contrast
+    const MOON_RIM = 0xDCE4FF;      // crisp limb outline above horizon
+    const MOON_RIM_DOWN = 0x9AA6CC; // clear limb outline below horizon
 
 
     function scale(c as Number, f as Float) as Number {

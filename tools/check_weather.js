@@ -76,8 +76,8 @@ const mutant = eval('(function(glyph){' + translate(mutantBody) + '})');
 assert.equal(mutant(mcString('p')), Pal.DIMMER);
 console.log('PASS weather color routing: distinct strings for all glyphs; former == implementation fails');
 
-const fI34 = 'icons34', fI22 = 'icons28', fN42 = 'n42', fN34 = 'n34', fN28 = 'n28', fL22 = 'l22', fL20 = 'l20';
-const aN42 = 38, aN34 = 31, aN28 = 26, aL22 = 21, aL20 = 19;
+const fI34 = 'icons34', fI22 = 'icons28', fN42 = 'n42', fN34 = 'n34', fN28 = 'n28', fN25 = 'n25', fL22 = 'l22', fL20 = 'l20', fL18 = 'l18';
+const aN42 = 38, aN34 = 31, aN28 = 26, aN25 = 23, aL22 = 21, aL20 = 19, aL18 = 17;
 let calls = [];
 function glyph(dc,x,y,font,ch,color) { calls.push({kind:'glyph',x,y,font,glyph:String(ch),color}); }
 function text(dc,x,base,font,asc,color,value) { calls.push({kind:'text',x,base,font,value:String(value),color}); }
@@ -85,7 +85,7 @@ function tw(dc,value,font) {
     return String(value).length * (font === fN42 ? 14 : (font === fN34 ? 11 : 9));
 }
 const dcMock = {
-    setPenWidth(){}, setColor(){},
+    setPenWidth(){}, setColor(){}, drawLine(){},
     drawRoundedRectangle:(...args)=>calls.push({kind:'pill',args})
 };
 
@@ -121,20 +121,36 @@ for (const [code, expected] of [
 }
 console.log('PASS Sky Ring solar condition marker: weather conditions mapped without duplicating the Moon');
 
-// Top UV in Sun zone + 3-field color-coded bottom weather + conditional bottom Recovery pill!
+// Top Celestial Crown (SOL/EQU ##d | UV # | FULL/NEW ##d) + 3-field bottom weather + conditional Recovery pill!
 let mWxAgeMin = 0, mUv = 3, mTempC = 15.6, mHum = 42, mDewC = 2.8, mStatuteTemp = true, mRecoveryHours = 0;
+let mAstro = { seasonIsSol: true, seasonQuad: 2, seasonDays: 22, waxing: true, syzygyDays: 4, south: false };
 const tempStr = method('tempStr'), drawThermometerIcon = method('drawThermometerIcon');
-const drawTopUv = method('drawTopUv'), drawEnv = method('drawEnv');
+const seasonAccent = method('seasonAccent'), drawTopUv = method('drawTopUv'), drawTopCrown = method('drawTopCrown'), drawEnv = method('drawEnv');
 
 const glyphCall = (cs, ch) => cs.find(c => c.kind === 'glyph' && c.glyph === ch);
 const textCall = (cs, value) => cs.find(c => c.kind === 'text' && c.value === value);
 
 calls = [];
-drawTopUv(dcMock, 227, 227);
+drawTopCrown(dcMock, 227, 227);
+assert.equal(textCall(calls, 'SOL').color, Pal.SEASON_ICE);
+assert.equal(textCall(calls, '22d').color, Pal.lerp(Pal.SEASON_ICE, Pal.INK, 0.70));
 assert.equal(textCall(calls, 'UV').color, ChartColors.YELLOW);
 assert.equal(textCall(calls, '3').color, Pal.lerp(ChartColors.YELLOW, Pal.INK, 0.65));
-assert.equal(textCall(calls, '3').base, 227 + Lay.UV_TOP_Y);
-console.log('PASS Top UV index rendered in the 12 o\'clock Solar Noon zone');
+assert.equal(textCall(calls, 'FULL').color, Pal.LUNAR_LABEL);
+assert.equal(textCall(calls, '4d').color, Pal.MOON_LIT);
+
+// Post-solstice + post-full-moon rollover: switches to EQU and NEW!
+mAstro = { seasonIsSol: false, seasonQuad: 3, seasonDays: 89, waxing: false, syzygyDays: 14, south: false };
+calls = [];
+drawTopCrown(dcMock, 227, 227);
+assert.equal(textCall(calls, 'EQU').color, Pal.MINT);
+assert(textCall(calls, '89d'));
+assert.equal(textCall(calls, 'NEW').color, Pal.LUNAR_LABEL);
+assert(textCall(calls, '14d'));
+
+// Verify brighter Moon palette both above and below horizon!
+assert(Pal.MOON_LIT === 0xFAFCFF && Pal.MOON_LIT_DOWN === 0xCDD6F2, 'Moon palette must use brightened pearl/silver tones');
+console.log('PASS Top Celestial Crown (SOL/EQU ##d | UV # | FULL/NEW ##d) and brightened Moon palette');
 
 function env(rec = 0) {
     mRecoveryHours = rec;

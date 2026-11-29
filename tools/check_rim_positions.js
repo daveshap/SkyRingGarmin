@@ -174,6 +174,39 @@ for(const k of [0,0.05,0.25,0.5,0.75,0.95,1]) {
     }
 }
 console.log('PASS source phase disc: new/quarter/gibbous/full, waxing/waning and hemisphere orientation');
+
+// Verify Solstice/Equinox (SOL/EQU ##d) and Full/New Moon (FULL/NEW ##d) countdowns & rollovers!
+const nov29 = Astro.compute(unix('2026-11-29T18:14:00Z'), lat, lon, -18000);
+assert.strictEqual(nov29.seasonIsSol, true, 'Nov 29 approaches December Solstice');
+assert.strictEqual(nov29.seasonDays, 22, 'Nov 29 is 22d before Dec 21 Solstice');
+assert.strictEqual(nov29.waxing, false, 'Nov 29 2026 is waning toward Dec 9 New Moon');
+assert.strictEqual(nov29.syzygyDays, 9, 'Nov 29 18:14Z is 9.28d (~9d) before Dec 9 New Moon');
+
+// 3 hours before & 3 hours after Dec 21, 2026 20:50Z Solstice:
+const preSol = Astro.compute(unix('2026-12-21T17:50:00Z'), lat, lon, -18000);
+const postSol = Astro.compute(unix('2026-12-21T23:50:00Z'), lat, lon, -18000);
+assert.strictEqual(preSol.seasonIsSol, true);
+assert.strictEqual(preSol.seasonDays, 0, 'Solstice day <12h before instant displays SOL 0d');
+assert.strictEqual(postSol.seasonIsSol, false, 'Immediately after Solstice flips to EQU');
+assert.strictEqual(postSol.seasonDays, 89, 'Dec 21 -> Mar 20 Equinox is 89d');
+
+// 3 hours before & 3 hours after Nov 24, 2026 14:53Z Full Moon:
+const preFull = Astro.compute(unix('2026-11-24T11:53:00Z'), lat, lon, -18000);
+const postFull = Astro.compute(unix('2026-11-24T17:53:00Z'), lat, lon, -18000);
+assert.strictEqual(preFull.waxing, true);
+assert.strictEqual(preFull.syzygyDays, 0, 'Hours before Full Moon displays FULL 0d');
+assert.strictEqual(postFull.waxing, false, 'Immediately after Full Moon flips to NEW');
+assert(postFull.syzygyDays >= 14 && postFull.syzygyDays <= 15, 'Full -> New countdown starts ~14-15d');
+
+// 3 hours before & 3 hours after Dec 9, 2026 00:52Z New Moon:
+const preNew = Astro.compute(unix('2026-12-08T21:52:00Z'), lat, lon, -18000);
+const postNew = Astro.compute(unix('2026-12-09T03:52:00Z'), lat, lon, -18000);
+assert.strictEqual(preNew.waxing, false);
+assert.strictEqual(preNew.syzygyDays, 0, 'Hours before New Moon displays NEW 0d');
+assert.strictEqual(postNew.waxing, true, 'Immediately after New Moon flips to FULL');
+assert(postNew.syzygyDays >= 14 && postNew.syzygyDays <= 15, 'New -> Full countdown starts ~15d');
+console.log('PASS Solstice/Equinox (SOL/EQU) & Full/New Moon (FULL/NEW) countdowns and exact boundary rollovers');
+
 console.log('Reference lunar H='+p.hourAngle.toFixed(5)+' deg, apparent altitude='+p.altitude.toFixed(3)+
     ' deg, illumination='+(100*p.illumination).toFixed(2)+'%, marker x/y='+marker.map(v=>v.toFixed(1)).join('/'));
 console.log('All arithmetic/geometry checks passed. Actual Garmin VM/device execution is not measured here.');

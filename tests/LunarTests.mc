@@ -87,3 +87,14 @@ function lunarAboveHorizonAfterUSNORise(logger) {
     Test.assert(p[:hourAngle] > -90 && p[:hourAngle] < 0);
     return true;
 }
+
+(:test)
+function celestialCrownCountdownsMatchUSNO(logger) {
+    // 2026-11-29 18:14 UTC: 22 days before Dec 21 Solstice, 9 days before Dec 9 New Moon.
+    var a = Astro.compute(1795976040, 36.075, -79.10, -18000);
+    Test.assertEqual(a[:seasonIsSol], true);
+    Test.assertEqual(a[:seasonDays], 22);
+    Test.assertEqual(a[:waxing], false);
+    Test.assertEqual(a[:syzygyDays], 9);
+    return true;
+}

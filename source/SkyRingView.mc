@@ -25,9 +25,12 @@ module Lay {
     const ICON_SMALL = 26;      // Upgraded 26x26 horizon & solar-noon icons (+18% larger).
     const ICON_ADV = 34;
 
-    // Top 12 o'clock Sun Zone: Solar Noon emblem + UV Index directly beneath
+    // Top 12 o'clock Celestial Crown: Solar Noon + [SOL/EQU ##d | UV # | FULL/NEW ##d]
     const NOON_ICON_Y = -192;
     const UV_TOP_Y = -141;
+    const CROWN_LEFT_X = -76;
+    const CROWN_RIGHT_X = 78;
+    const CROWN_DIV_X = 30;
 
     // Sundial Hero Clock + Dynamically Centered Left Date & Right Civil ("Atomic") Wings
     const SOLAR_TIME_Y = -72;
@@ -79,8 +82,10 @@ class SkyRingView extends WatchUi.WatchFace {
     private var fN38;
     private var fN34;
     private var fN28;
+    private var fN25;
     private var fL22;
     private var fL20;
+    private var fL18;
     private var fI34;
     private var fI22;
     private var fI16;
@@ -92,8 +97,10 @@ class SkyRingView extends WatchUi.WatchFace {
     private var aN38 as Number = 0;
     private var aN34 as Number = 0;
     private var aN28 as Number = 0;
+    private var aN25 as Number = 0;
     private var aL22 as Number = 0;
     private var aL20 as Number = 0;
+    private var aL18 as Number = 0;
 
     // Mode and cache control
     private var mRefreshKey as Number = -1;
@@ -196,8 +203,10 @@ class SkyRingView extends WatchUi.WatchFace {
         fN38 = nativeFont(38);
         fN34 = nativeFont(34);
         fN28 = nativeFont(28);
+        fN25 = nativeFont(25);
         fL22 = nativeFont(22);
         fL20 = nativeFont(20);
+        fL18 = nativeFont(18);
 
         aHero = Graphics.getFontAscent(fHero);
         aTime = Graphics.getFontAscent(fTime);
@@ -206,8 +215,10 @@ class SkyRingView extends WatchUi.WatchFace {
         aN38 = Graphics.getFontAscent(fN38);
         aN34 = Graphics.getFontAscent(fN34);
         aN28 = Graphics.getFontAscent(fN28);
+        aN25 = Graphics.getFontAscent(fN25);
         aL22 = Graphics.getFontAscent(fL22);
         aL20 = Graphics.getFontAscent(fL20);
+        aL18 = Graphics.getFontAscent(fL18);
 
         fI34 = WatchUi.loadResource(Rez.Fonts.F_icons34);
         fI22 = WatchUi.loadResource(Rez.Fonts.F_icons22);
@@ -738,7 +749,7 @@ class SkyRingView extends WatchUi.WatchFace {
             dc.setColor(Pal.TRACK, Graphics.COLOR_TRANSPARENT);
             dc.setPenWidth(Lay.RING_W);
             dc.drawCircle(cx, cy, Lay.RING_R);
-            textC(dc, cx, cy + Lay.UV_TOP_Y, fL20, aL20, Pal.DIMMER, "LOCATION --");
+            drawTopCrown(dc, cx, cy);
             return;
         }
         var a = mAstro as Dictionary;
@@ -771,20 +782,21 @@ class SkyRingView extends WatchUi.WatchFace {
             textR(dc, cx + Lay.HORIZ_X, cy + Lay.HORIZ_LABEL_Y, fN28, aN28, Pal.DIM, Fmt.clock(a[:setMin] as Number, mIs24));
         }
 
-        // Top 12 o'clock Solar Noon emblem (26x26) + UV Index directly beneath in the Sun zone.
+        // Top 12 o'clock Solar Noon emblem (26x26) + 3-part Celestial Crown directly beneath.
         glyph(dc, cx - Lay.ICON_SMALL / 2, cy + Lay.NOON_ICON_Y, fI16, "P", Pal.PEAK_ICON);
-        drawTopUv(dc, cx, cy);
+        drawTopCrown(dc, cx, cy);
 
-        // +20% Larger Moon disc (r=12 -> 24px diameter, +44% area) on its local sky projection.
+        // Brightened 24px Moon disc (r=12) on its local sky projection.
         var mp = polar(cx, cy, Lay.MARKER_R, a[:moonRing] as Float);
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(mp[0], mp[1], Lay.MOON_DISC_R + 2);
         var moonUp = a[:moonUp] as Boolean;
-        var moonLit = moonUp ? Pal.MOON_LIT : Pal.scale(Pal.MOON_LIT, 0.62);
+        var moonLit = moonUp ? Pal.MOON_LIT : Pal.MOON_LIT_DOWN;
+        var moonRim = moonUp ? Pal.MOON_RIM : Pal.MOON_RIM_DOWN;
         drawMoon(dc, mp[0], mp[1], Lay.MOON_DISC_R, a[:illum] as Float, a[:waxing] as Boolean, a[:south] as Boolean,
             moonLit, Pal.MOON_DARK);
         dc.setPenWidth(1);
-        dc.setColor(Pal.scale(moonLit, 0.65), Graphics.COLOR_TRANSPARENT);
+        dc.setColor(moonRim, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(mp[0], mp[1], Lay.MOON_DISC_R + 0.5);
 
         // +21.5% Larger (34x34) weather-aware solar marker on the Sky Ring.
@@ -793,6 +805,50 @@ class SkyRingView extends WatchUi.WatchFace {
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(sx, sy, 16);
         drawConditionIconScaled(dc, sx - 17, sy - 17, ringSunGlyph(mCond), sunUp ? 1.0 : 0.55);
+    }
+
+    private function seasonAccent(quad as Number, south as Boolean) as Number {
+        var q = south ? ((quad + 2) % 4) : quad;
+        if (q == 0) { return Pal.GOLD; }        // approaching Summer Solstice
+        if (q == 1) { return Pal.RISE_ICON; }   // approaching Autumnal Equinox
+        if (q == 2) { return Pal.SEASON_ICE; }  // approaching Winter Solstice
+        return Pal.MINT;                        // approaching Vernal Equinox
+    }
+
+    // 3-part Top Celestial Crown: [SOL/EQU ##d] | [UV #] | [FULL/NEW ##d]
+    private function drawTopCrown(dc as Graphics.Dc, cx as Number, cy as Number) as Void {
+        var crownY = cy + Lay.UV_TOP_Y;
+        drawTopUv(dc, cx, cy);
+
+        if (mAstro == null) {
+            return;
+        }
+        var a = mAstro as Dictionary;
+
+        dc.setPenWidth(1);
+        dc.setColor(Pal.TRACK, Graphics.COLOR_TRANSPARENT);
+        dc.drawLine(cx - Lay.CROWN_DIV_X, crownY - 20, cx - Lay.CROWN_DIV_X, crownY - 2);
+        dc.drawLine(cx + Lay.CROWN_DIV_X, crownY - 20, cx + Lay.CROWN_DIV_X, crownY - 2);
+
+        // Left: Solstice / Equinox countdown (SOL ##d / EQU ##d)
+        var sLbl = (a[:seasonIsSol] as Boolean) ? "SOL" : "EQU";
+        var sVal = (a[:seasonDays] as Number).format("%d") + "d";
+        var sCol = seasonAccent(a[:seasonQuad] as Number, a[:south] as Boolean);
+        var sValCol = Pal.lerp(sCol, Pal.INK, 0.70);
+        var sw1 = tw(dc, sLbl, fL18);
+        var sw2 = tw(dc, sVal, fN25);
+        var sx = (cx + Lay.CROWN_LEFT_X) - (sw1 + 4 + sw2) / 2;
+        text(dc, sx, crownY, fL18, aL18, sCol, sLbl);
+        text(dc, sx + sw1 + 4, crownY, fN25, aN25, sValCol, sVal);
+
+        // Right: Next Full / New Moon countdown (FULL ##d / NEW ##d)
+        var mLbl = (a[:waxing] as Boolean) ? "FULL" : "NEW";
+        var mVal = (a[:syzygyDays] as Number).format("%d") + "d";
+        var mw1 = tw(dc, mLbl, fL18);
+        var mw2 = tw(dc, mVal, fN25);
+        var mx = (cx + Lay.CROWN_RIGHT_X) - (mw1 + 4 + mw2) / 2;
+        text(dc, mx, crownY, fL18, aL18, Pal.LUNAR_LABEL, mLbl);
+        text(dc, mx + mw1 + 4, crownY, fN25, aN25, Pal.MOON_LIT, mVal);
     }
 
     private function drawTopUv(dc as Graphics.Dc, cx as Number, cy as Number) as Void {
