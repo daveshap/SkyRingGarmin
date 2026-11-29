@@ -49,8 +49,8 @@ function moduleFrom(name, names, file=name) {
     return eval('(()=>{' + translate(block(source(file), 'module ' + name + ' ')) +
         ';return {' + names + '};})()');
 }
-const Pal = moduleFrom('Pal', 'INK,DIM,DIMMER,SUBTLE,CORAL,GOLD,SUN,RISE_ICON,SET_ICON,TRACK,PEAK_ICON,PEAK_TEXT,ALT_ICON', 'Fmt');
-const Lay = moduleFrom('Lay', 'SPARK_W_IDLE,SPARK_W_REC,HISTORY_SAMPLES,VIT_Y,VIT_DX_IDLE,VIT_HR_REC,VIT_ST_REC,REC_BOX_X,REC_BOX_W,REC_BOX_H,REC_BOX_CX,WING_DX_L,WING_DX_R,WING_LBL_Y,WING_VAL_Y,SOLAR_LBL_Y,SOLAR_TIME_Y,SUN_LBL_Y,SUN_VAL_Y,SUN_COL1_X,SUN_COL2_X,SUN_COL3_X,SUN_DIV1_X,SUN_DIV2_X,SMALL_ADV', 'SkyRingView');
+const Pal = moduleFrom('Pal', 'INK,WHITE_GLASS,DIM,DIMMER,SUBTLE,CORAL,TEMP,GOLD,SUN,RISE_ICON,SET_ICON,TRACK,PEAK_ICON,PEAK_TEXT,ALT_ICON', 'Fmt');
+const Lay = moduleFrom('Lay', 'SPARK_INNER_X,SPARK_OUTER_X,VIT_OUTER_X,HISTORY_SAMPLES,VIT_Y,REC_Y,REC_PILL_W,REC_PILL_H,UV_TOP_Y,CONTENT_R,WING_LBL_Y,WING_VAL_Y,WING_RING_HALF_W,SOLAR_TIME_Y,SUN_LBL_Y,SUN_VAL_Y,SUN_COL1_X,SUN_COL2_X,SUN_COL3_X,SUN_DIV1_X,SUN_DIV2_X', 'SkyRingView');
 const Fmt = moduleFrom('Fmt', 'round,clock12,duration');
 const ChartColors = moduleFrom('ChartColors', 'heartRate,stress,steps,PURPLE,BLUE,GREEN,YELLOW,ORANGE,RED');
 const DaySteps = moduleFrom('DaySteps', 'dayNumber,summarize,summarizeWithGoals');
@@ -155,35 +155,36 @@ function recorder() {
     }};
 }
 const Graphics = { COLOR_TRANSPARENT:-1, COLOR_BLACK:0 };
+const sparkW = Lay.SPARK_OUTER_X - Lay.SPARK_INNER_X;
 const spark = eval('(' + methodText('drawSpark') + ')');
 let capture = recorder();
-spark(capture.dc, 100, 20, 45, Lay.SPARK_W_IDLE, [55,65,null,135,135], false);
+spark(capture.dc, 100, 20, 45, sparkW, [55,65,null,135,135], false);
 assert.deepEqual(capture.calls.filter(c=>c.kind==='line').map(c=>c.color),
     [ChartColors.PURPLE,ChartColors.BLUE,ChartColors.RED,ChartColors.RED]);
 assert.equal(capture.calls.at(-1).color, ChartColors.RED);
-assert.equal(capture.calls[0].args[0], 100-Lay.SPARK_W_IDLE/2);
-assert.equal(capture.calls.at(-1).args[0], 100+Lay.SPARK_W_IDLE/2);
+assert.equal(capture.calls[0].args[0], 100-sparkW/2);
+assert.equal(capture.calls.at(-1).args[0], 100+sparkW/2);
 for(const values of [null,[null,null],[null,42,null]]) {
-    capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_IDLE,values,true);
+    capture=recorder();spark(capture.dc,100,20,45,sparkW,values,true);
     assert.equal(capture.calls.length,0, 'Insufficient history must not invent a trace');
 }
-capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_REC,[0,20,null,40,60,70,90],true);
+capture=recorder();spark(capture.dc,100,20,45,sparkW,[0,20,null,40,60,70,90],true);
 assert.deepEqual(capture.calls.filter(c=>c.kind==='line').map(c=>c.color), [
     ChartColors.PURPLE,ChartColors.BLUE,
     ChartColors.GREEN,ChartColors.YELLOW,ChartColors.YELLOW,ChartColors.ORANGE,
     ChartColors.ORANGE,ChartColors.RED]);
 assert.equal(capture.calls.at(-1).color,ChartColors.RED);
 assert.equal(capture.calls.at(-1).kind,'circle');
-capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_IDLE,[0,0],true);
+capture=recorder();spark(capture.dc,100,20,45,sparkW,[0,0],true);
 assert(capture.calls.length>0 && capture.calls.every(c=>c.color===ChartColors.PURPLE));
 assert.equal(capture.calls[0].args[1],32.5, 'Flat valid history remains centered');
 for(const [isStress,minSpan] of [[false,12],[true,20]]) {
-    capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_IDLE,[40,42],isStress);
+    capture=recorder();spark(capture.dc,100,20,45,sparkW,[40,42],isStress);
     const lines=capture.calls.filter(c=>c.kind==='line');
     const firstY=lines[0].args[1],lastY=lines.at(-1).args[3];
     assert(Math.abs(firstY-lastY-2/minSpan*25)<0.00001, 'Minimum vertical span must not exaggerate tiny variations');
 }
-capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_IDLE,[0,100,null],true);
+capture=recorder();spark(capture.dc,100,20,45,sparkW,[0,100,null],true);
 assert.equal(capture.calls.filter(c=>c.kind==='circle').length,0, 'Do not mark old history as the newest sample');
 let mBars=summary.bars, mBarGoals=summary.goals;
 const bars=eval('(' + methodText('drawBars') + ')');
@@ -410,23 +411,22 @@ console.log('PASS actual awake/update wiring: zero timers anywhere, wake/minute-
 
 // Verify Sundial 12h hero header, side Local clock, INCL/PEAK/countdown, and conditional Recovery box!
 const uiHarness=eval(`(()=>{
-    var mIs24=false, mLocApprox=false, mDowStr='FRI', mDayMonStr='OCT 2';
-    var mAstro={trueMin:13*60+19, solarOffsetSec:null, alt:46.2, peak:50.1, hRise:87.5, sunUp:true, nextMin:273};
-    var mStress=27, mRecoveryHours=0, mHrSpark=null, mStressSpark=null;
-    var fHero='h78',fTime='t64',fN46='n46',fN38='n38',fN32='n32',fN28='n28',fL22='l22',fL20='l20',fL18='l18',fI22='i22',fI16='i16';
-    var aHero=73,aTime=60,aN46=43,aN38=36,aN32=30,aN28=26,aL22=21,aL20=19,aL18=17;
+    var mIs24=false, mLocApprox=false, mDowStr='SUN', mDayMonStr='NOV 29';
+    var mAstro={trueMin:13*60+19, solarOffsetSec:null, alt:32.1, peak:32.4, hRise:68.0, sunUp:true, nextMin:269};
+    var mStress=63, mHrSpark=null, mStressSpark=null;
+    var fHero='h94',fTime='t78',fN48='n48',fN42='n42',fN38='n38',fN34='n34',fN28='n28',fL22='l22',fL20='l20',fI34='i34',fI22='i22',fI16='i16';
+    var aHero=80,aTime=66,aN48=40,aN42=35,aN38=32,aN34=28,aN28=24,aL22=19,aL20=17;
     var Astro={solarMinuteAt:(u,off)=>Math.trunc(((u+off)%86400+86400)%86400/60)};
     var events=[];
-    var currentHr=()=>68;
-    var tw=(dc,s,f)=>String(s).length*(f==='h78'?24:(f==='t64'?20:10));
+    var currentHr=()=>77;
+    var tw=(dc,s,f)=>String(s).length*(f==='h94'?26:(f==='t78'?22:10));
     var text=(dc,x,base,font,asc,color,s)=>events.push({kind:'text',x,base,font,color,s:String(s)});
     var textC=(dc,cx,base,font,asc,color,s)=>events.push({kind:'textC',cx,base,font,color,s:String(s)});
     var glyph=(dc,x,top,font,ch,color)=>events.push({kind:'glyph',x,top,ch:String(ch),color});
-    var drawSpark=(dc,colX,yTop,yBot,sparkW,vals,stress)=>events.push({kind:'spark',colX,sparkW,stress});
-    var dc={setPenWidth(){},setColor(){},drawLine(){},drawRoundedRectangle:(...a)=>events.push({kind:'box',args:a})};
+    var drawSpark=(dc,colX,yTop,yBot,sparkW,vals,stress)=>events.push({kind:'spark',colX,yTop,yBot,sparkW,stress});
+    var dc={setPenWidth(){},setColor(){},drawLine(){}};
     ${methodText('localClockParts')}
     ${methodText('drawHeader')}
-    ${methodText('vital')}
     ${methodText('drawVitals')}
     return {
         header:(opts={})=>{
@@ -434,11 +434,10 @@ const uiHarness=eval(`(()=>{
             if('approx' in opts) mLocApprox=opts.approx;
             if('is24' in opts) mIs24=opts.is24;
             events=[];
-            drawHeader(dc,227,227,opts.nowSec||1000,opts.clock||{hour:14,min:25});
+            drawHeader(dc,227,227,opts.nowSec||1000,opts.clock||{hour:12,min:33});
             return events.slice();
         },
-        vitals:(rec)=>{
-            mRecoveryHours=rec;
+        vitals:()=>{
             events=[];
             drawVitals(dc,227,227,1000);
             return events.slice();
@@ -446,12 +445,19 @@ const uiHarness=eval(`(()=>{
     };
 })()`);
 let hEvents=uiHarness.header();
-assert(hEvents.some(e=>e.s==='1:19' && e.color===Pal.GOLD),'Solar hero time must use 12-hour format (1:19, not 13:19)');
+assert(!hEvents.some(e=>e.s==='SOLAR'),'Redundant SOLAR caption above hero clock must be removed');
+assert(hEvents.some(e=>e.s==='1:19' && e.color===Pal.GOLD),'Solar hero time must use 12-hour format');
 assert(hEvents.some(e=>e.s==='PM' && e.color===Pal.PEAK_TEXT),'Solar hero time must show PM meridiem');
-assert(hEvents.some(e=>e.s==='LOCAL PM') && hEvents.some(e=>e.s==='2:25'),'Side civil clock must show LOCAL PM and 2:25');
-assert(hEvents.some(e=>e.s==='INCL') && hEvents.some(e=>e.s==='46°'),'Sundial strip must show INCL 46°');
-assert(hEvents.some(e=>e.s==='PEAK') && hEvents.some(e=>e.s==='50°'),'Sundial strip must show PEAK 50°');
-assert(hEvents.some(e=>e.s==='TO SUNSET') && hEvents.some(e=>e.s==='4h 33m'),'Daytime countdown must show TO SUNSET');
+assert(hEvents.some(e=>e.s==='LOCAL PM') && hEvents.some(e=>e.s==='12:33'),'Side civil clock must show LOCAL PM and 12:33');
+assert(hEvents.some(e=>e.s==='INCL') && hEvents.some(e=>e.s==='32°'),'Sundial strip must show INCL');
+assert(hEvents.some(e=>e.s==='PEAK') && hEvents.some(e=>e.s==='32°'),'Sundial strip must show PEAK');
+assert(hEvents.some(e=>e.s==='TO SUNSET') && hEvents.some(e=>e.s==='4h 29m'),'Daytime countdown must show TO SUNSET');
+
+// Verify dynamic wing centering shifts wings closer to center on narrow 3-digit solar time vs wide 4-digit solar time!
+const narrowLeftCx = hEvents.find(e=>e.s==='NOV 29').cx;
+const wideEvents = uiHarness.header({astro:{trueMin:12*60+29}});
+const wideLeftCx = wideEvents.find(e=>e.s==='NOV 29').cx;
+assert(narrowLeftCx > wideLeftCx, 'Dynamic wing centering must center Date closer inward when Solar Time is 3 digits');
 
 hEvents=uiHarness.header({astro:{trueMin:0,sunUp:false,alt:-40,nextMin:532}});
 assert(hEvents.some(e=>e.s==='12:00') && hEvents.some(e=>e.s==='AM'),'Solar midnight must render as 12:00 AM');
@@ -461,18 +467,12 @@ hEvents=uiHarness.header({approx:true,astro:{trueMin:13*60+19}});
 assert(hEvents.some(e=>e.s==='~1:19'),'Approximate location retains ~ prefix on 12h solar time');
 assert(hEvents.some(e=>e.s==='location needed'),'Approximate location suppresses latitude-dependent angles');
 
-let vIdle=uiHarness.vitals(0);
-assert(!vIdle.some(e=>e.kind==='box' || e.s==='RECOVERY' || e.s==='READY' || e.ch==='R'),
-    'Zero recovery hours must completely hide the recovery box');
-assert.deepEqual(vIdle.filter(e=>e.kind==='spark').map(e=>[e.colX,e.sparkW]),
-    [[227-Lay.VIT_DX_IDLE,Lay.SPARK_W_IDLE],[227+Lay.VIT_DX_IDLE,Lay.SPARK_W_IDLE]]);
-assert(!uiHarness.vitals(null).some(e=>e.kind==='box'),'Missing recovery must also stay hidden');
-
-let vActive=uiHarness.vitals(14);
-assert(vActive.some(e=>e.kind==='box'),'Positive recovery hours must draw the notification box');
-assert(vActive.some(e=>e.ch==='R') && vActive.some(e=>e.s==='14h') && vActive.some(e=>e.s==='RECOVERY'),
-    'Positive recovery box must render stopwatch, hours, and RECOVERY label');
-console.log('PASS Sundial 12h hero header, INCL/PEAK/countdown strip, and conditional Recovery notification box');
+let vEvents=uiHarness.vitals();
+assert(vEvents.some(e=>e.ch==='H' && e.x===227-Lay.VIT_OUTER_X),'Heart icon anchors left bookend');
+assert(vEvents.some(e=>e.ch==='X' && e.x===227+Lay.VIT_OUTER_X-28),'Stress icon anchors right bookend');
+assert.deepEqual(vEvents.filter(e=>e.kind==='spark').map(e=>[e.colX,e.sparkW]),
+    [[227-55,90],[227+55,90]],'Twin 36px-tall sparklines sit symmetrically in the center');
+console.log('PASS V5 Sundial header, dynamic wing centering, and symmetric Bookend Inline Vitals');
 
 const codeOnly=view.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g,'');
 assert(!/COMPLICATION_TYPE_RECOVERY_TIME|\bmRecId\b|\bmRecoveryMin\b|RecoveryReadState|\bmRecoveryRead\b/.test(codeOnly),

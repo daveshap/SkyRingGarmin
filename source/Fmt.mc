@@ -3,10 +3,12 @@ import Toybox.Lang;
 // Bright text and fixed icon accents on true black (AMOLED).
 module Pal {
     const INK = 0xF1EBDF;
+    const WHITE_GLASS = 0xF4F6FC; // crisp thermometer glass outline & ticks
     const DIM = 0xE2DDD4;      // small labels: warm off-white, never dark grey
     const DIMMER = 0xDCD8D0;   // units and secondary labels remain readable
     const SUBTLE = 0xABA59C;   // micro-captions (WING/SUNDIAL headers) on true black
     const CORAL = 0xFF7B6B;   // body
+    const TEMP = 0xFF5252;    // vivid thermometer mercury red; temp text uses pale blend
     const MINT = 0x5FD6A4;    // movement
     const SKY = 0x7CB6FF;     // environment
     const DEW = 0xB275FF;     // vivid violet dew-point thermometer/drop; distinct from RH blue
@@ -78,7 +80,7 @@ module Fmt {
     // Minutes after midnight -> ["1:19", "PM"] (12-hour clock with explicit meridiem).
     function clock12(mins as Number) as Array<String> {
         var m = ((mins % 1440) + 1440) % 1440;
-        var h = m / 60;
+        var h = (m / 60).toNumber();
         var mm = m % 60;
         var ampm = (h >= 12) ? "PM" : "AM";
         h = h % 12;

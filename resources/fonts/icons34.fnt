@@ -1,0 +1,17 @@
+info face="SkyRingIcons" size=34 bold=0 italic=0 charset="" unicode=1 stretchH=100 smooth=1 aa=1 padding=0,0,0,0 spacing=1,1 outline=0
+common lineHeight=34 base=34 scaleW=256 scaleH=128 pages=1 packed=0 alphaChnl=1 redChnl=0 greenChnl=0 blueChnl=0
+page id=0 file="icons34.png"
+chars count=13
+char id=63 x=0 y=0 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=99 x=35 y=0 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=110 x=70 y=0 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=112 x=105 y=0 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=113 x=140 y=0 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=67 x=175 y=0 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=114 x=210 y=0 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=115 x=0 y=35 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=116 x=35 y=35 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=102 x=70 y=35 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=119 x=105 y=35 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=103 x=140 y=35 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
+char id=107 x=175 y=35 width=34 height=34 xoffset=0 yoffset=0 xadvance=34 page=0 chnl=15
