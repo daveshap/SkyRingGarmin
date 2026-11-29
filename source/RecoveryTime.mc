@@ -7,6 +7,12 @@ module RecoveryTime {
         return (value instanceof Number && value >= 0) ? value : null;
     }
 
+    // Only positive whole hours trigger the conditional recovery notification box.
+    function isActive(value) as Boolean {
+        var hours = validHours(value);
+        return hours != null && (hours as Number) > 0;
+    }
+
     function displayHours(hours) as Dictionary {
         hours = validHours(hours);
         if (hours == null) {

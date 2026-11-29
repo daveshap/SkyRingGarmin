@@ -1,25 +1,26 @@
 # SkyRing Garmin
 
-A personal **Forerunner 965** watch face: a sky ring around a compact dashboard of activity, recovery, and weather. Built in Garmin Connect IQ / Monkey C for the 454 × 454 AMOLED display.
+A personal **Forerunner 965** digital sundial watch face: a sky-cycle ring with weather-aware solar position and phase-accurate Moon around a spacious, high-contrast AMOLED dashboard (~76–78% pure black pixels awake; 100% black asleep). Built in Garmin Connect IQ / Monkey C for the 454 × 454 display.
 
-**October 6, 2026 candidate — dual clocks and weather rotation.** Local time and apparent solar time share the main header, with matching large numerals: warm-white local time on the left, amber solar time on the right. The owner liked the layout but reported that humidity/dew point still stopped alternating. This revision separates rotation state from drawing and adds a guarded two-second redraw timer during Garmin's permitted awake window. It preserves the selection through sleep and repeated callbacks. The candidate belongs on `candidate/dual-clock`; the working `main` release remains [0c16b2b](https://github.com/daveshap/SkyRingGarmin/commit/0c16b2bffc4aa3b430892c61db1ad82084a084a6). Watch validation of the rotation fix remains pending. [Rotation rationale and checks](docs/WEATHER_ROTATION_UPDATE.md) · [Header and build instructions](docs/DUAL_CLOCK_UPDATE.md).
+**November 29, 2026 — Digital Sundial recalibration.** Apparent **solar time** is promoted to the large front-and-center clock in 12-hour `AM`/`PM` format, flanked by the date on the left and a compact civil (`LOCAL`) clock on the right. Directly below sits a 3-column sundial instrument strip (**`INCL`** current inclination above the horizon, **`PEAK`** today's solar-noon maximum elevation, and **`TO SUNSET` / `TO SUNRISE`** countdown), while the top 12 o'clock mark shows only the Solar Noon icon. On the outer Sky Ring, the Sun marker adapts its icon to current weather (sun, partly cloudy, cloud, rain, snow, storm, fog, wind) so weather conditions aren't duplicated below. Removing the intensity/calorie/floors row frees space for a static four-field weather row (**Temp · RH · Dew Point · UV**, eliminating the 2-second rotation timer) and a cleaner two-column Heart Rate + Stress layout with a conditional **Recovery** notification box that only appears when `recoveryHours > 0`.
 
-SkyRing uses native, readable text; large icons beside numbers; fixed colors for recognition; bright small labels; and a black sleeping display. Data comes from Garmin's APIs and local astronomy calculations. There is no external account, API key, companion service, or always-on renderer.
+SkyRing uses native vector fonts; large icons beside numbers; fixed colors for recognition; bright small labels; and a black sleeping display. Data comes from Garmin's APIs and local astronomy calculations. There is no external account, API key, companion service, timer, or always-on renderer.
 
 <p align="center">
-  <img src="docs/images/dual-clock-preview.png" alt="Dual-clock candidate with local and solar time side by side" width="454">
+  <img src="docs/images/sundial-preview.png" alt="SkyRing digital sundial layout with 12h hero solar clock, sundial strip, weather-aware ring marker, and static 4-field weather" width="454">
 </p>
 
-Recreated illustrative preview from the candidate drawing methods and icon atlases. Desktop Roboto Condensed Regular substitutes for Garmin's native font; health/weather numbers are sample data. Astronomy uses October 2 at 2:25 p.m. EDT in Hillsborough, NC. This is not a Garmin simulator screenshot or the exact expired PNG.
+Rendered at 1:1 FR965 scale (`454 × 454`, upscaled 2× without blur) from the exact drawing layout, Garmin's `RobotoCondensed-Regular` font, and SkyRing's bundled `icons16` / `icons22` glyph atlases.
 
 ## What is on the face
 
 | Area | Information |
 | --- | --- |
-| Sky | Current Sun and Moon positions, phase-changing Moon disc, twilight/daylight ring, colorful sunrise/sunset times, solar time and altitude, next sun-event countdown, estimated daily peak solar altitude. |
-| Body | Current heart rate and stress, their four-hour colored histories, native recovery hours. |
-| Movement | Today's steps, seven daily step bars and their total, weekly intensity minutes against Garmin's goal, calories, floors climbed. |
-| Weather | Colorful condition icon, temperature, optional high/low, alternating relative humidity/dew point, UV risk or rain probability. |
+| Sky Ring | Current weather-aware Sun marker and phase-changing Moon disc, twilight/daylight gradient ring, sunrise/sunset icons & times, top Solar Noon emblem. |
+| Sundial Header | Large 12-hour apparent **SOLAR** time (`AM`/`PM`) at center, stacked date on the left, compact **LOCAL** civil time on the right, and **`INCL` \| `PEAK` \| `TO SUNSET`/`TO SUNRISE`** telemetry below. |
+| Body | Current heart rate and stress with four-hour colored histories; conditional coral-outlined **RECOVERY** notification box shown only when Garmin reports `> 0` hours. |
+| Movement | Today's steps, seven goal-colored daily step bars, and their rolling `7d` total. |
+| Weather | Static four-field bottom row: temperature, relative humidity (`%`), dew point, and category-colored UV index (no alternating timer). |
 
 Clock and date follow the watch's settings. `7d` means **today plus the previous six local calendar dates**; `7d*` marks incomplete history. Weather is Garmin's cached observation. The Sun and colored ring follow **solar hour angle**. The Moon uses an **east/up/west projection**: east on the left, west on the right, above-horizon positions in the upper half, and below-horizon positions in the lower half. The rim is a compact sky view, not a calibrated altitude scale or compass. Marker brightness uses each body's separate horizon test.
 

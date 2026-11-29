@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// Focused host regression checks for actual Monkey C weather source.
+// Focused host regression checks for actual Monkey C weather & Sky Ring condition source.
 // Strings are distinct objects, including source literals, so identity == does
-// not silently pass as JavaScript primitive-string content equality. This is
-// still a small adapter, NOT the Garmin VM, simulator, or a device render.
+// not silently pass as JavaScript primitive-string content equality.
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const root = path.resolve(__dirname, '..');
 const source = name => fs.readFileSync(path.join(root, 'source', name + '.mc'), 'utf8');
@@ -17,7 +16,9 @@ const isMcFloat = value => typeof value === 'number';
 Number.prototype.toFloat = function () { return Math.fround(+this); };
 Number.prototype.toNumber = function () { return Math.trunc(+this); };
 Number.prototype.format = function (format) {
-    assert.equal(String(format), '%d');
+    const f = String(format);
+    if (f === '%02d') return mcString(String(Math.trunc(+this)).padStart(2, '0'));
+    assert.equal(f, '%d');
     return mcString(String(Math.trunc(+this)));
 };
 Array.prototype.add = function (value) { this.push(value); };
@@ -54,9 +55,11 @@ const view = source('SkyRingView');
 function method(name) {
     const prefix = 'function ' + name + '(';
     const start = view.indexOf(prefix);
+    assert(start >= 0, 'Missing method: ' + name);
     const code = view.slice(start, view.indexOf('{', start) + 1) + block(view, prefix) + '}';
     return eval('(' + translate(code) + ')');
 }
+
 const colors = { c:'SUN',p:'SUN',t:'SUN',n:'MOON',q:'MOON',C:'CLOUD',f:'FOG',r:'RAIN',s:'SNOW',w:'WIND' };
 for (const [ch, color] of Object.entries(colors)) {
     assert.equal(ChartColors.condition(mcString(ch)), ChartColors['WEATHER_' + color], ch);
@@ -79,125 +82,104 @@ for (const [level, expected] of [[0,'GREEN'],[2,'GREEN'],[3,'YELLOW'],[5,'YELLOW
 }
 for (const value of [null,-1,2.5,mcString('2')]) assert.equal(ChartColors.uvIndex(value), Pal.DIMMER);
 
-const fI22 = 'icons28', fN28 = 'numbers28', fL18 = 'labels18', aN28 = 28, aL18 = 18;
+const fI22 = 'icons28', fN32 = 'numbers32', fN28 = 'numbers28', fL20 = 'labels20';
+const aN32 = 30, aN28 = 26, aL20 = 19;
 let calls = [];
 function glyph(dc,x,y,font,ch,color) { calls.push({kind:'glyph',x,y,glyph:String(ch),color}); }
-function text(dc,x,base,font,asc,color,value) { calls.push({kind:'text',x,base,value:String(value),color}); }
-function tw(dc,value,font) { return String(value).length * (font === fN28 ? 13 : 8); }
+function text(dc,x,base,font,asc,color,value) { calls.push({kind:'text',x,base,font,value:String(value),color}); }
+function tw(dc,value,font) {
+    return String(value).length * (font === fN32 ? 12 : (font === fN28 ? 10 : 8));
+}
+const drawConditionIconScaled = method('drawConditionIconScaled');
 const drawConditionIcon = method('drawConditionIcon');
-const iconLayers = {};
 for (const [ch, color] of Object.entries(colors)) {
     calls = [];
-    drawConditionIcon({},0,0,mcString(ch));
+    drawConditionIcon({}, 0, 0, mcString(ch));
     const overlay = ['p','q'].includes(ch) ? 'g' : ['r','s','t'].includes(ch) ? 'k' : null;
-    assert.deepEqual(calls.map(c=>[c.glyph,c.color]), [[ch,ChartColors['WEATHER_' + color]],
-        ...(overlay ? [[overlay,ChartColors.WEATHER_CLOUD]] : [])]);
-    iconLayers[ch] = calls.map(({glyph,color})=>({glyph,color}));
-}
-console.log('PASS actual drawConditionIcon layers: yellow sun + silver cloud; lavender moon; vivid precipitation');
+    assert.deepEqual(calls.map(c => [c.glyph, c.color]), [[ch, ChartColors['WEATHER_' + color]],
+        ...(overlay ? [[overlay, ChartColors.WEATHER_CLOUD]] : [])]);
 
-let mWxAgeMin = 0, mUv = 8, mCond = 1, mHiC = null, mLoC = null, mTempC = 21;
-let mHum = 62, mDewC = 12, mRainPct = 0, mStatuteTemp = true;
-function rotation() {
-    return eval('(()=>{' + translate(block(source('MoistureRotation'), 'class MoistureRotation ')) +
-        ';return {update,showDew,isDue,pause};})()');
-}
-let mMoistureRotation = rotation();
-let mAstro = {sunUp:true};
-const condGlyph = method('condGlyph'), tempStr = method('tempStr');
-const itemWidth = method('itemWidth'), rowWidth = method('rowWidth'), drawEnv = method('drawEnv');
-// Explicitly advance the state before rendering, matching the view's boundary.
-function env(now = 100) {
-    mMoistureRotation.update(now * 1000, mHum != null && mDewC != null);
-    calls = []; drawEnv({},227,227); return calls.slice();
-}
-function resetCycle() { mMoistureRotation = rotation(); }
-const glyphCall = (cs,ch) => cs.find(c=>c.kind==='glyph' && c.glyph===ch);
-const textCall = (cs,value) => cs.find(c=>c.kind==='text' && c.value===value);
-for (const age of [0,120,121,300]) {
-    resetCycle();
-    mWxAgeMin = age;
-    for (const [now,ch,color] of [[100,'D',ChartColors.WEATHER_HUMIDITY],
-        [101,'D',ChartColors.WEATHER_HUMIDITY],[102,'d',Pal.DEW],[103,'d',Pal.DEW],
-        [104,'D',ChartColors.WEATHER_HUMIDITY]]) {
-        const cs = env(now);
-        assert.equal(glyphCall(cs,'p').color,0xFFF000);
-        assert.equal(glyphCall(cs,'g').color,ChartColors.WEATHER_CLOUD);
-        assert.equal(glyphCall(cs,ch).color,color);
-        assert.equal(textCall(cs,'70°').color,age>120?Pal.DIM:Pal.INK);
-        assert.equal(textCall(cs,'UV').color,ChartColors.RED);
-        assert.equal(textCall(cs,'8').color,Pal.lerp(ChartColors.RED,Pal.INK,0.65));
+    // Below-horizon scaling on the outer Sky Ring dims both primary and cloud layers.
+    calls = [];
+    drawConditionIconScaled({}, 0, 0, mcString(ch), 0.55);
+    assert.equal(calls[0].color, Pal.scale(ChartColors['WEATHER_' + color], 0.55));
+    if (overlay) {
+        assert.equal(calls[1].color, Pal.scale(ChartColors.WEATHER_CLOUD, 0.55));
     }
 }
-mWxAgeMin = 0;
-resetCycle();
-const rh = env(100), dew = env(102);
-assert.equal(textCall(rh,'UV').x,textCall(dew,'UV').x,'UV stays fixed across alternation');
-assert.equal(textCall(rh,'70°').x,textCall(dew,'70°').x,'Temperature stays fixed');
-assert.equal(textCall(rh,'62%').color,Pal.lerp(ChartColors.WEATHER_HUMIDITY,Pal.INK,0.65));
-assert.equal(textCall(dew,'54°').color,Pal.lerp(Pal.DEW,Pal.INK,0.65));
-mHum = null;
-resetCycle();
-assert(glyphCall(env(100),'d'),'Missing RH shows available dew immediately');
-mDewC = null;
-resetCycle();
-assert(glyphCall(env(102),'D'),'Both missing retains RH placeholder');
-mHum = 62;
-resetCycle();
-assert(glyphCall(env(102),'D'),'Missing dew retains RH throughout cycle');
-mDewC = 0;
-resetCycle(); env(100);
-assert(textCall(env(102),'32°'),'Zero Celsius dew is valid');
-mDewC = -5;
-resetCycle(); env(100);
-assert(textCall(env(102),'23°'),'Negative dew is valid');
-mUv = null;
-assert.equal(textCall(env(100),'UV').color,Pal.DIMMER);
-mRainPct = 29;
-assert(textCall(env(100),'UV'));
-mRainPct = 30;
-const rain = env(100);
-assert.equal(glyphCall(rain,'u').color,ChartColors.WEATHER_RAIN);
-assert(!textCall(rain,'UV'));
-console.log('PASS actual weather row: content-based UV/RH/dew routing, null fields, stale colors, 2s alternation, rain threshold');
+console.log('PASS drawConditionIcon & below-horizon ring dimming: yellow sun + silver cloud; vivid precipitation');
 
-// The visible frame advances once after two seconds. Missed frames must not
-// repeatedly land on the same modulo phase, and duplicate frames do no work.
-mRainPct = 0; mUv = 8; mHum = 62; mDewC = 12;
-resetCycle();
-for (let t = 100; t <= 220; t++) {
-    const expected = Math.floor((t - 100) / 2) % 2 === 1 ? 'd' : 'D';
-    assert(glyphCall(env(t),expected),'Two-minute continuous 1Hz cycle at ' + t);
+// Sky Ring weather-aware Sun marker: never duplicates a moon ("n"/"q") on the solar track.
+const ringSunGlyph = method('ringSunGlyph');
+for (const [code, expected] of [
+    [null, 'c'], [-1, 'c'], [999, 'c'],
+    [0, 'c'], [23, 'c'], [40, 'c'],
+    [1, 'p'], [22, 'p'], [52, 'p'],
+    [2, 'C'], [20, 'C'],
+    [3, 'r'], [11, 'r'], [14, 'r'], [25, 'r'], [49, 'r'],
+    [6, 't'], [12, 't'], [28, 't'],
+    [4, 's'], [18, 's'], [51, 's'],
+    [8, 'f'], [38, 'f'],
+    [5, 'w'], [41, 'w']
+]) {
+    const g = String(ringSunGlyph(code));
+    assert.equal(g, expected, 'Condition code ' + code);
+    assert(g !== 'n' && g !== 'q', 'Ring sun marker must never become a moon glyph');
 }
-resetCycle();
-for (const [t,ch] of [[100,'D'],[104,'d'],[112,'D'],[172,'d']]) {
-    assert(glyphCall(env(t),ch),'A delayed frame switches once at ' + t);
-    assert(!mMoistureRotation.isDue(t * 1000));
-    assert(glyphCall(env(t),ch),'A duplicate frame does not switch at ' + t);
-    assert(!mMoistureRotation.isDue(t * 1000));
+console.log('PASS Sky Ring solar condition marker: weather conditions mapped without duplicating the Moon');
+
+// Static 4-field bottom weather row: Temp | RH | Dew Point | UV (no rotation or timers!)
+let mWxAgeMin = 0, mUv = 5, mTempC = 22, mHum = 56, mDewC = 13, mStatuteTemp = true;
+const tempStr = method('tempStr'), drawEnv = method('drawEnv');
+function env() {
+    calls = [];
+    drawEnv({}, 227, 227);
+    return calls.slice();
 }
-assert(glyphCall(env(173),'d'),'One second after a delayed switch stays visible');
-assert(glyphCall(env(174),'D'));
-assert(glyphCall(env(90),'D'),'Monotonic wrap preserves the selected reading and restarts dwell');
-assert(!mMoistureRotation.isDue(90000));
-assert(glyphCall(env(91),'D'));
-assert(glyphCall(env(92),'d'));
-mHum = null; mDewC = null;
-resetCycle();
-for (let t = 100; t <= 108; t++) {
-    const cs = env(t);
-    assert(glyphCall(cs,'D'),'No data retains RH identity');
-    assert(!glyphCall(cs,'d'),'No dew icon for missing dew data');
-    assert(textCall(cs,'--'),'No invented moisture reading');
-}
-// The drawing method cannot advance or reset the presentation clock.
-const phaseBefore = mMoistureRotation.showDew();
-for (let i = 0; i < 5; i++) drawEnv({},227,227);
-assert.equal(mMoistureRotation.showDew(), phaseBefore);
-assert(!/getTimer|Time.now|Rotation\.update/.test(block(view,'function drawEnv(')));
-console.log('PASS pure weather rendering: stable slots, sustained/delayed phase input, monotonic wrap, absent readings');
-const outputIndex = process.argv.indexOf('--layers');
-if (outputIndex >= 0) {
-    assert(process.argv[outputIndex + 1], '--layers requires a destination');
-    fs.writeFileSync(process.argv[outputIndex + 1], JSON.stringify(iconLayers,null,2) + '\n');
-}
+const glyphCall = (cs, ch) => cs.find(c => c.kind === 'glyph' && c.glyph === ch);
+const textCall = (cs, value) => cs.find(c => c.kind === 'text' && c.value === value);
+
+let cs = env();
+assert(textCall(cs, '72°'), 'Temperature shown');
+assert.equal(textCall(cs, '72°').color, Pal.INK);
+assert.equal(glyphCall(cs, 'D').color, ChartColors.WEATHER_HUMIDITY);
+assert.equal(textCall(cs, '56%').color, Pal.lerp(ChartColors.WEATHER_HUMIDITY, Pal.INK, 0.65));
+assert.equal(glyphCall(cs, 'd').color, Pal.DEW);
+assert.equal(textCall(cs, '55°').color, Pal.lerp(Pal.DEW, Pal.INK, 0.65));
+assert.equal(textCall(cs, 'UV').color, ChartColors.YELLOW);
+assert.equal(textCall(cs, '5').color, Pal.lerp(ChartColors.YELLOW, Pal.INK, 0.65));
+assert(textCall(cs, '72°').x < glyphCall(cs, 'D').x);
+assert(glyphCall(cs, 'D').x < glyphCall(cs, 'd').x);
+assert(glyphCall(cs, 'd').x < textCall(cs, 'UV').x);
+
+// Stale weather softens reading values while keeping fixed vivid icon colors.
+mWxAgeMin = 121;
+cs = env();
+assert.equal(textCall(cs, '72°').color, Pal.DIM);
+assert.equal(textCall(cs, '56%').color, Pal.DIM);
+assert.equal(textCall(cs, '55°').color, Pal.DIM);
+assert.equal(textCall(cs, '5').color, Pal.DIM);
+assert.equal(glyphCall(cs, 'D').color, ChartColors.WEATHER_HUMIDITY);
+assert.equal(glyphCall(cs, 'd').color, Pal.DEW);
+
+// Zero and negative Celsius dew point remain valid; missing fields show '--' placeholders.
+mWxAgeMin = 0;
+mDewC = 0;
+assert(textCall(env(), '32°'), 'Zero Celsius dew point is valid');
+mStatuteTemp = false;
+mDewC = -6;
+assert(textCall(env(), '-6°'), 'Negative Celsius dew point is valid');
+
+mTempC = null; mHum = null; mDewC = null; mUv = null;
+cs = env();
+assert.equal(cs.filter(c => c.kind === 'text' && c.value === '--').length, 4,
+    'All four weather slots retain placeholders when unavailable');
+
+// Extreme wide values tighten spacing/font rather than dropping any of the 4 fields.
+mStatuteTemp = true;
+mTempC = -40; mHum = 100; mDewC = -40; mUv = 12;
+cs = env();
+assert.equal(cs.filter(c => c.kind === 'text' && c.value === '-40°').length, 2);
+assert(textCall(cs, '100%'));
+assert(textCall(cs, '12'));
+console.log('PASS static 4-field weather row: Temp, RH, Dew Point, and UV rendered simultaneously with zero timers');

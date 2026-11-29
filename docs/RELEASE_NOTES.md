@@ -1,5 +1,18 @@
 # SkyRing release notes
 
+## November 29, 2026 — Digital Sundial recalibration & static weather
+
+Recalibrates SkyRing around its core identity as a high-contrast AMOLED digital sundial, removing clutter and eliminating the 2-second moisture rotation timer:
+
+- **12-hour Hero Solar Time & side Civil Clock:** Promotes apparent solar time to the large center hero clock (`78px` native vector font, `64px` on 4-digit hours) in 12-hour `AM`/`PM` format rather than 24-hour military time. Moves the civil (`LOCAL`) clock to a compact right wing and stacked date (`DOW / MON D`) to the left wing.
+- **3-column Sundial telemetry strip & de-duplicated top mark:** Replaces the single-line angle/countdown text and duplicate top degrees label with a structured `INCL | PEAK | TO SUNSET` (or `TO SUNRISE`) strip showing current solar inclination above the horizon alongside today's solar-noon peak angle. Leaves only the golden Solar Noon icon beneath the 12 o'clock tick.
+- **Weather-aware Sky Ring solar marker:** Renders the current weather condition glyph (clear sun, partly cloudy, overcast, rain, snow, storm, fog, wind) directly at the Sun's hour-angle position on the outer Sky Ring (`MARKER_R_SUN = 213`, dimmed to 55% below the horizon), never substituting a moon glyph at night so the astronomical Moon marker is never duplicated.
+- **Removed second movement row:** Drops the weekly intensity minutes, calories, and floors-climbed row (`drawRowB` and its `ActivityMonitor` reads), preserving daily steps, seven goal-colored daily bars, and the `7d` rolling sum.
+- **Conditional Recovery notification box:** Hides recovery completely when `0h` or unavailable so Heart Rate and Stress sit in a spacious two-column layout with wider `96px` 4-hour sparklines. When `timeToRecovery > 0`, displays a coral-outlined rounded notification box (`⏱ Xh / RECOVERY`) to the right of HR and Stress.
+- **Static 4-field bottom weather row (no timers):** Displays **Temperature · Relative Humidity · Dew Point · UV Index** simultaneously across the bottom row, removing `MoistureRotation` and `Timer.Timer` completely.
+
+Verified with Connect IQ SDK 9.2.0 (`monkeyc -d fr965 -r -O 2p -w` and `-t -w` with zero warnings) and all host regression suites (`check_candidate.js`, `check_weather.js`, `check_rim_positions.js`).
+
 ## October 6, 2026 — humidity/dew-point rotation refactor
 
 The owner approved the dual-clock appearance but reported that moisture readings still stopped alternating. The old implementation mixed selection changes into drawing, reset the selection from lifecycle callbacks, and depended entirely on incoming frames. Source-level reproduction establishes those weaknesses, not the exact sequence on the physical watch. Earlier tests supplied awake frames themselves and did not test independent redraw scheduling.

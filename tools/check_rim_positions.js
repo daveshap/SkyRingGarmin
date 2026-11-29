@@ -12,7 +12,7 @@ Number.prototype.abs = function () { return Math.abs(+this); };
 function translate(s) {
     return s.replace(/^import .*;$/gm, '').replace(/\(:test\)/g, '')
         .replace(/\b(\d+(?:\.\d+)?)d\b/g, '$1').replace(/\bprivate /g, '')
-        .replace(/ as (?:Toybox\.Lang\.|Graphics\.)?(?:Array|Dictionary|Number|Numeric|Boolean|Float|Double|Void|Dc)\b\??/g, '')
+        .replace(/ as (?:Toybox\.Lang\.|Graphics\.)?(?:Array|Dictionary|Number|Numeric|Boolean|Float|Double|Void|Dc)\b(?:\s*<[^>]+>)?\??/g, '')
         .replace(/\.size\(\)/g, '.length').replace(/:(\w+)\s*=>/g, '$1:')
         .replace(/\[:(\w+)\]/g, '["$1"]');
 }
@@ -22,8 +22,9 @@ function load(name, exports) {
         .replace(/}\s*$/, 'return {' + exports + '};})()');
     return eval(s);
 }
+const Fmt = { round: x => Math.trunc(x < 0 ? x - 0.5 : x + 0.5) };
 const Lunar = load('Lunar', 'coordinates,position,signed');
-const Astro = load('Astro', 'compute,w180,moonRingAngle');
+const Astro = load('Astro', 'compute,w180,moonRingAngle,solarMinuteAt');
 const Test = { assert: x => assert.ok(x), assertEqual: (a,b) => assert.strictEqual(a,b) };
 const testSource = fs.readFileSync(path.join(root, 'tests/LunarTests.mc'), 'utf8');
 const testNames = [...testSource.matchAll(/\(:test\)\s*function\s+(\w+)\(/g)].map(m => m[1]);
@@ -50,6 +51,13 @@ assert(Math.abs(a.riseMin - (7*60+6)) <= 2);
 assert(Math.abs(a.setMin - (19*60+10)) <= 2);
 const transit = Astro.compute(unix('2026-09-24T17:08:00Z'), lat, lon, -14400);
 assert(Math.abs(transit.sunH) < 0.5, 'Solar upper transit must be at top');
+// Verify exact 1-Hz solar minute rollover mid-civil-minute and non-zero pre-sunset countdown.
+assert.strictEqual(Astro.solarMinuteAt(stamp, a.solarOffsetSec), a.trueMin);
+assert.strictEqual(Astro.solarMinuteAt(720 * 60 - a.solarOffsetSec - 1, a.solarOffsetSec), 719);
+assert.strictEqual(Astro.solarMinuteAt(720 * 60 - a.solarOffsetSec, a.solarOffsetSec), 720);
+// 20 seconds before sunset must round to 1m, never 0m while sunUp is still true.
+const nearSet = Astro.compute(unix('2026-09-24T23:09:20Z'), lat, lon, -14400);
+if (nearSet.sunUp) assert(nearSet.nextMin >= 1, 'Countdown must not show 0m before sunset');
 const lunarTransit = Lunar.position(unix('2026-09-25T03:57:00Z'), lat, lon);
 assert(Math.abs(lunarTransit.hourAngle) < 0.5, 'Lunar upper transit must be at top');
 console.log('PASS USNO solar rise/set/transits, UTC basis, and timezone-independent positions');
@@ -131,10 +139,9 @@ for (const day of ['2026-09-30', '2026-12-21']) {
 }
 console.log('PASS full-day Moon projection sweeps at five locations in two seasons');
 
-// Software sample of source drawMoon calls. Garmin fillEllipse takes center
+//Software sample of source drawMoon calls. Garmin fillEllipse takes center
 // and x/y radii, verified in the bundled SDK Dc reference.
 const Graphics = { COLOR_TRANSPARENT: -1 };
-const Fmt = { round: x => Math.trunc(x < 0 ? x-0.5 : x+0.5) };
 const drawMoon = method('drawMoon');
 function render(k, waxing, south) {
     let color = 0, clip = null;

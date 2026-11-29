@@ -10,14 +10,16 @@ const isMcFloat = value => typeof value === 'number';
 Number.prototype.toFloat = function () { return Math.fround(+this); };
 Number.prototype.toNumber = function () { return Math.trunc(+this); };
 Number.prototype.format = function (format) {
+    if (format === '%02d') return String(Math.trunc(+this)).padStart(2, '0');
     assert.equal(format, '%d', 'Only integer formatting is adapted');
     return String(Math.trunc(+this));
 };
+String.prototype.toUpper = function () { return this.toUpperCase(); };
 function translate(s) {
     return s.replace(/^import .*;$/gm, '')
         .replace(/\bprivate\s+/g, '')
         .replace(/\bas\s+(?:Array<[^>]+>|(?:\w+\.)*\w+)\??/g, '')
-        .replace(/\b(\d+(?:\.\d+)?)d\b/g, '$1')
+        .replace(/(?<![\w%])(\d+(?:\.\d+)?)d\b/g, '$1')
         .replace(/new \[(\w+)\]/g, 'new Array($1)')
         .replace(/\.size\(\)/g, '.length')
         .replace(/\.length\(\)/g, '.length')
@@ -47,12 +49,12 @@ function moduleFrom(name, names, file=name) {
     return eval('(()=>{' + translate(block(source(file), 'module ' + name + ' ')) +
         ';return {' + names + '};})()');
 }
-const Pal = moduleFrom('Pal', 'TRACK', 'Fmt');
-const Lay = moduleFrom('Lay', 'SPARK_W,HISTORY_SAMPLES', 'SkyRingView');
-const Fmt = moduleFrom('Fmt', 'round');
+const Pal = moduleFrom('Pal', 'INK,DIM,DIMMER,SUBTLE,CORAL,GOLD,SUN,RISE_ICON,SET_ICON,TRACK,PEAK_ICON,PEAK_TEXT,ALT_ICON', 'Fmt');
+const Lay = moduleFrom('Lay', 'SPARK_W_IDLE,SPARK_W_REC,HISTORY_SAMPLES,VIT_Y,VIT_DX_IDLE,VIT_HR_REC,VIT_ST_REC,REC_BOX_X,REC_BOX_W,REC_BOX_H,REC_BOX_CX,WING_DX_L,WING_DX_R,WING_LBL_Y,WING_VAL_Y,SOLAR_LBL_Y,SOLAR_TIME_Y,SUN_LBL_Y,SUN_VAL_Y,SUN_COL1_X,SUN_COL2_X,SUN_COL3_X,SUN_DIV1_X,SUN_DIV2_X,SMALL_ADV', 'SkyRingView');
+const Fmt = moduleFrom('Fmt', 'round,clock12,duration');
 const ChartColors = moduleFrom('ChartColors', 'heartRate,stress,steps,PURPLE,BLUE,GREEN,YELLOW,ORANGE,RED');
 const DaySteps = moduleFrom('DaySteps', 'dayNumber,summarize,summarizeWithGoals');
-const RecoveryTime = moduleFrom('RecoveryTime', 'validHours,displayHours');
+const RecoveryTime = moduleFrom('RecoveryTime', 'validHours,isActive,displayHours');
 
 // Integer bucket indexing uses Monkey C Number / Number truncation.
 function HistoryBuckets(now, min, max) {
@@ -155,33 +157,33 @@ function recorder() {
 const Graphics = { COLOR_TRANSPARENT:-1, COLOR_BLACK:0 };
 const spark = eval('(' + methodText('drawSpark') + ')');
 let capture = recorder();
-spark(capture.dc, 100, 20, 45, [55,65,null,135,135], false);
+spark(capture.dc, 100, 20, 45, Lay.SPARK_W_IDLE, [55,65,null,135,135], false);
 assert.deepEqual(capture.calls.filter(c=>c.kind==='line').map(c=>c.color),
     [ChartColors.PURPLE,ChartColors.BLUE,ChartColors.RED,ChartColors.RED]);
 assert.equal(capture.calls.at(-1).color, ChartColors.RED);
-assert.equal(capture.calls[0].args[0], 100-Lay.SPARK_W/2);
-assert.equal(capture.calls.at(-1).args[0], 100+Lay.SPARK_W/2);
+assert.equal(capture.calls[0].args[0], 100-Lay.SPARK_W_IDLE/2);
+assert.equal(capture.calls.at(-1).args[0], 100+Lay.SPARK_W_IDLE/2);
 for(const values of [null,[null,null],[null,42,null]]) {
-    capture=recorder();spark(capture.dc,100,20,45,values,true);
+    capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_IDLE,values,true);
     assert.equal(capture.calls.length,0, 'Insufficient history must not invent a trace');
 }
-capture=recorder();spark(capture.dc,100,20,45,[0,20,null,40,60,70,90],true);
+capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_REC,[0,20,null,40,60,70,90],true);
 assert.deepEqual(capture.calls.filter(c=>c.kind==='line').map(c=>c.color), [
     ChartColors.PURPLE,ChartColors.BLUE,
     ChartColors.GREEN,ChartColors.YELLOW,ChartColors.YELLOW,ChartColors.ORANGE,
     ChartColors.ORANGE,ChartColors.RED]);
 assert.equal(capture.calls.at(-1).color,ChartColors.RED);
 assert.equal(capture.calls.at(-1).kind,'circle');
-capture=recorder();spark(capture.dc,100,20,45,[0,0],true);
+capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_IDLE,[0,0],true);
 assert(capture.calls.length>0 && capture.calls.every(c=>c.color===ChartColors.PURPLE));
 assert.equal(capture.calls[0].args[1],32.5, 'Flat valid history remains centered');
 for(const [isStress,minSpan] of [[false,12],[true,20]]) {
-    capture=recorder();spark(capture.dc,100,20,45,[40,42],isStress);
+    capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_IDLE,[40,42],isStress);
     const lines=capture.calls.filter(c=>c.kind==='line');
     const firstY=lines[0].args[1],lastY=lines.at(-1).args[3];
     assert(Math.abs(firstY-lastY-2/minSpan*25)<0.00001, 'Minimum vertical span must not exaggerate tiny variations');
 }
-capture=recorder();spark(capture.dc,100,20,45,[0,100,null],true);
+capture=recorder();spark(capture.dc,100,20,45,Lay.SPARK_W_IDLE,[0,100,null],true);
 assert.equal(capture.calls.filter(c=>c.kind==='circle').length,0, 'Do not mark old history as the newest sample');
 let mBars=summary.bars, mBarGoals=summary.goals;
 const bars=eval('(' + methodText('drawBars') + ')');
@@ -253,34 +255,40 @@ const WakeState=moduleFrom('WakeState','resolve,needsRefresh');
 // Exercise the actual refresh method's paired five-minute cache, without
 // repeating real astronomy, sensor, or complication work on the host.
 const historyCache=eval(`(()=>{
-    var mIs24=false,mAstro=null,mDateStr='',mStatuteTemp=true,mHistoryAt=-1;
-    var mHrSpark=null,mStressSpark=null,builds=[];
+    var mIs24=false,mAstro=null,mDowStr='',mDayMonStr='',mStatuteTemp=true,mHistoryAt=-1;
+    var mHrSpark=null,mStressSpark=null,builds=[],wxCalls=0,amCalls=0;
     var System={UNIT_STATUTE:1,getDeviceSettings:()=>({is24Hour:false,temperatureUnits:1})};
+    var Weather={getCurrentConditions:()=>{wxCalls++;return {};}};
+    var ActivityMonitor={getInfo:()=>{amCalls++;return {};}};
+    var Toybox={Weather,ActivityMonitor};
     var Time={FORMAT_MEDIUM:1},Gregorian={info:()=>({day_of_week:'Fri',day:25,month:'Sep'})};
-    var Lang={format:()=>''},Astro={compute:()=>({})};
-    var location=()=>[0,0],buildStops=()=>{},readStress=()=>{},readActivity=()=>{},readWeather=()=>{},readRecovery=()=>{};
+    var Astro={compute:()=>({})};
+    var location=()=>[0,0],buildStops=()=>{},readStress=()=>{},readActivityFrom=()=>{},readWeatherFrom=()=>{},readRecoveryFrom=()=>{};
     var buildHistory=(now,stress)=>{builds.push([now.value(),stress]);return [now.value(),stress];};
     ${methodText('refresh')}
-    return {at:t=>{refresh({value:()=>t},{timeZoneOffset:0});return {builds:[...builds],hr:mHrSpark,stress:mStressSpark};}};
+    return {at:t=>{wxCalls=0;amCalls=0;refresh({value:()=>t},{timeZoneOffset:0});return {builds:[...builds],hr:mHrSpark,stress:mStressSpark,dow:mDowStr,dayMon:mDayMonStr,wxCalls,amCalls};}};
 })()`);
-assert.deepEqual(historyCache.at(1000).builds,[[1000,false],[1000,true]]);
+const firstRefresh = historyCache.at(1000);
+assert.deepEqual(firstRefresh.builds,[[1000,false],[1000,true]]);
+assert.equal(firstRefresh.wxCalls,1,'Weather.getCurrentConditions must be called only once per refresh');
+assert.equal(firstRefresh.amCalls,1,'ActivityMonitor.getInfo must be called only once per refresh');
+assert.equal(firstRefresh.dow,'FRI');
+assert.equal(firstRefresh.dayMon,'SEP 25');
 assert.equal(historyCache.at(1000).builds.length,2);
 assert.equal(historyCache.at(1299).builds.length,2);
 assert.deepEqual(historyCache.at(1300).builds.slice(-2),[[1300,false],[1300,true]]);
 assert.deepEqual(historyCache.at(1290).builds.slice(-2),[[1290,false],[1290,true]],'Clock rollback must reanchor both histories');
 assert.deepEqual(historyCache.at(1600).stress,[1600,true]);
 assert.deepEqual(historyCache.at(1601).hr,[1600,false]);
-console.log('PASS actual refresh cache: paired series rebuilds, five-minute cadence, and immediate clock-rollback reset');
+console.log('PASS actual refresh cache: single-pass IPC, paired series rebuilds, five-minute cadence, and rollback reset');
 
 const updateText=methodText('onUpdate');
-assert(updateText.includes('var key = now.value() / 60;'), 'Review changed minute-cache arithmetic');
+assert(updateText.includes('var key = nowSec / 60;'), 'Review changed minute-cache arithmetic');
 const integration=eval(`(()=>{
     var t=600, mode=2, native=7, fullReads=0, recoveryReads=0, mRecoveryHours=null;
     var mLastDisplayMode=0, mLastFrameAt=-1, mRefreshKey=-1, mHrHistoryPollAt=-1;
-    var mComplicationsDirty=false, mAstro={}, redraws=0, mHum=62, mDewC=12;
-    var mMoistureRotation=(()=>{${translate(block(source('MoistureRotation'), 'class MoistureRotation '))};return {update,showDew,pause};})();
-    var pauseWeatherRotation=()=>mMoistureRotation.pause(),syncMoistureTimer=()=>{};
-    var System={DISPLAY_MODE_OFF:0,DISPLAY_MODE_LOW_POWER:1,DISPLAY_MODE_HIGH_POWER:2,getClockTime:()=>({}),getTimer:()=>t*1000};
+    var mComplicationsDirty=false, mAstro={}, redraws=0;
+    var System={DISPLAY_MODE_OFF:0,DISPLAY_MODE_LOW_POWER:1,DISPLAY_MODE_HIGH_POWER:2,getClockTime:()=>({})};
     var Time={now:()=>({value:()=>t})};
     var ActivityMonitor={getInfo:()=>{
         recoveryReads++;
@@ -289,12 +297,13 @@ const integration=eval(`(()=>{
     }},Toybox={ActivityMonitor};
     var WatchUi={requestUpdate:()=>redraws++};
     var displayMode=()=>mode, isAwake=()=>mode===2, readStress=()=>{};
-    var drawRing=()=>{}, drawHeader=()=>{}, drawVitals=()=>{}, drawRowA=()=>{}, drawRowB=()=>{};
+    var drawRing=()=>{}, drawHeader=()=>{}, drawVitals=()=>{}, drawRowA=()=>{};
     var drawEnv=()=>{};
+    ${methodText('readRecoveryFrom')}
     ${methodText('readRecovery')}
     ${methodText('onComplicationChanged')}
     var refresh=now=>{ fullReads++; readRecovery(); };
-    ${updateText.replace('var key = now.value() / 60;', 'var key = Math.trunc(now.value() / 60);')}
+    ${updateText.replace('var key = nowSec / 60;', 'var key = Math.trunc(nowSec / 60);')}
     return {
         notify:()=>{onComplicationChanged({});return {recoveryReads,redraws};},
         frame:(at,display,value)=>{
@@ -338,6 +347,7 @@ function recoveryReadHarness() {
             return options.noField?{}:{timeToRecovery:hours};
         }};
         var Toybox={ActivityMonitor};
+        ${methodText('readRecoveryFrom')}
         ${methodText('readRecovery')}
         return {read:(hourValue,opts={})=>{
             hours=hourValue;options=opts;
@@ -366,8 +376,9 @@ console.log('PASS actual recovery reader: raw 0h/1h/7h, unavailable module/field
 
 // Stress is the only complication. Failure to subscribe cannot invalidate its ID.
 function initializeComplications(fault='') {
-    let mStressId=null,subscriptions=[],callbackCalls=0;
+    let mStressId=null,mSavedLoc=null,subscriptions=[],callbackCalls=0,storageReads=0;
     const WatchFace={initialize(){}};
+    const Application={Storage:{getValue(k){storageReads++;return [36.075,-79.10];}}};
     const Complications={
         COMPLICATION_TYPE_STRESS:22,
         Id:function(type){if(fault==='id')throw Error('id');this.type=type;},
@@ -376,6 +387,8 @@ function initializeComplications(fault='') {
     };
     const Toybox=fault==='noModule'?{}:{Complications};
     eval(methodText('initialize').replace('method(:onComplicationChanged)','()=>{}')+';initialize();');
+    assert.equal(storageReads,1,'Saved location must be loaded once at startup');
+    assert.deepEqual(mSavedLoc,[36.075,-79.10]);
     return {stress:mStressId?.type??null,subscriptions,callbackCalls};
 }
 for(const fault of ['', 'callback','subscription','false']) {
@@ -387,15 +400,80 @@ console.log('PASS stress-only complication initialization: independent ID, callb
 
 for(const file of fs.readdirSync(path.join(root,'source')).filter(f=>f.endsWith('.mc'))) {
     const code=fs.readFileSync(path.join(root,'source',file),'utf8').replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g,'');
-    if(file !== 'SkyRingView.mc') {
-        assert(!/Toybox\.Timer|new\s+(?:Timer\.)?Timer\b/.test(code), 'Unexpected timer outside view in '+file);
-    }
+    assert(!/Toybox\.Timer|new\s+(?:Timer\.)?Timer\b/.test(code), 'Unexpected timer in '+file);
 }
 assert(!/requestUpdate\(/.test(methodText('readRecovery')));
 assert(!/requestUpdate\(/.test(methodText('onUpdate')));
 assert(/mBarGoals\s*=\s*summary\[:goals\]/.test(view));
 assert(/var dayGoal = \(h has :stepGoal\) \? h.stepGoal : null;/.test(view));
-console.log('PASS actual awake/update wiring: wake/minute-only recovery, stress callback isolation, OFF/LOW early returns, rollback; weather scheduler verified separately');
+console.log('PASS actual awake/update wiring: zero timers anywhere, wake/minute-only recovery, stress callback isolation, OFF/LOW early returns');
+
+// Verify Sundial 12h hero header, side Local clock, INCL/PEAK/countdown, and conditional Recovery box!
+const uiHarness=eval(`(()=>{
+    var mIs24=false, mLocApprox=false, mDowStr='FRI', mDayMonStr='OCT 2';
+    var mAstro={trueMin:13*60+19, solarOffsetSec:null, alt:46.2, peak:50.1, hRise:87.5, sunUp:true, nextMin:273};
+    var mStress=27, mRecoveryHours=0, mHrSpark=null, mStressSpark=null;
+    var fHero='h78',fTime='t64',fN46='n46',fN38='n38',fN32='n32',fN28='n28',fL22='l22',fL20='l20',fL18='l18',fI22='i22',fI16='i16';
+    var aHero=73,aTime=60,aN46=43,aN38=36,aN32=30,aN28=26,aL22=21,aL20=19,aL18=17;
+    var Astro={solarMinuteAt:(u,off)=>Math.trunc(((u+off)%86400+86400)%86400/60)};
+    var events=[];
+    var currentHr=()=>68;
+    var tw=(dc,s,f)=>String(s).length*(f==='h78'?24:(f==='t64'?20:10));
+    var text=(dc,x,base,font,asc,color,s)=>events.push({kind:'text',x,base,font,color,s:String(s)});
+    var textC=(dc,cx,base,font,asc,color,s)=>events.push({kind:'textC',cx,base,font,color,s:String(s)});
+    var glyph=(dc,x,top,font,ch,color)=>events.push({kind:'glyph',x,top,ch:String(ch),color});
+    var drawSpark=(dc,colX,yTop,yBot,sparkW,vals,stress)=>events.push({kind:'spark',colX,sparkW,stress});
+    var dc={setPenWidth(){},setColor(){},drawLine(){},drawRoundedRectangle:(...a)=>events.push({kind:'box',args:a})};
+    ${methodText('localClockParts')}
+    ${methodText('drawHeader')}
+    ${methodText('vital')}
+    ${methodText('drawVitals')}
+    return {
+        header:(opts={})=>{
+            Object.assign(mAstro,opts.astro||{});
+            if('approx' in opts) mLocApprox=opts.approx;
+            if('is24' in opts) mIs24=opts.is24;
+            events=[];
+            drawHeader(dc,227,227,opts.nowSec||1000,opts.clock||{hour:14,min:25});
+            return events.slice();
+        },
+        vitals:(rec)=>{
+            mRecoveryHours=rec;
+            events=[];
+            drawVitals(dc,227,227,1000);
+            return events.slice();
+        }
+    };
+})()`);
+let hEvents=uiHarness.header();
+assert(hEvents.some(e=>e.s==='1:19' && e.color===Pal.GOLD),'Solar hero time must use 12-hour format (1:19, not 13:19)');
+assert(hEvents.some(e=>e.s==='PM' && e.color===Pal.PEAK_TEXT),'Solar hero time must show PM meridiem');
+assert(hEvents.some(e=>e.s==='LOCAL PM') && hEvents.some(e=>e.s==='2:25'),'Side civil clock must show LOCAL PM and 2:25');
+assert(hEvents.some(e=>e.s==='INCL') && hEvents.some(e=>e.s==='46°'),'Sundial strip must show INCL 46°');
+assert(hEvents.some(e=>e.s==='PEAK') && hEvents.some(e=>e.s==='50°'),'Sundial strip must show PEAK 50°');
+assert(hEvents.some(e=>e.s==='TO SUNSET') && hEvents.some(e=>e.s==='4h 33m'),'Daytime countdown must show TO SUNSET');
+
+hEvents=uiHarness.header({astro:{trueMin:0,sunUp:false,alt:-40,nextMin:532}});
+assert(hEvents.some(e=>e.s==='12:00') && hEvents.some(e=>e.s==='AM'),'Solar midnight must render as 12:00 AM');
+assert(hEvents.some(e=>e.s==='TO SUNRISE') && hEvents.some(e=>e.s==='8h 52m'),'Nighttime countdown must flip to TO SUNRISE');
+
+hEvents=uiHarness.header({approx:true,astro:{trueMin:13*60+19}});
+assert(hEvents.some(e=>e.s==='~1:19'),'Approximate location retains ~ prefix on 12h solar time');
+assert(hEvents.some(e=>e.s==='location needed'),'Approximate location suppresses latitude-dependent angles');
+
+let vIdle=uiHarness.vitals(0);
+assert(!vIdle.some(e=>e.kind==='box' || e.s==='RECOVERY' || e.s==='READY' || e.ch==='R'),
+    'Zero recovery hours must completely hide the recovery box');
+assert.deepEqual(vIdle.filter(e=>e.kind==='spark').map(e=>[e.colX,e.sparkW]),
+    [[227-Lay.VIT_DX_IDLE,Lay.SPARK_W_IDLE],[227+Lay.VIT_DX_IDLE,Lay.SPARK_W_IDLE]]);
+assert(!uiHarness.vitals(null).some(e=>e.kind==='box'),'Missing recovery must also stay hidden');
+
+let vActive=uiHarness.vitals(14);
+assert(vActive.some(e=>e.kind==='box'),'Positive recovery hours must draw the notification box');
+assert(vActive.some(e=>e.ch==='R') && vActive.some(e=>e.s==='14h') && vActive.some(e=>e.s==='RECOVERY'),
+    'Positive recovery box must render stopwatch, hours, and RECOVERY label');
+console.log('PASS Sundial 12h hero header, INCL/PEAK/countdown strip, and conditional Recovery notification box');
+
 const codeOnly=view.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g,'');
 assert(!/COMPLICATION_TYPE_RECOVERY_TIME|\bmRecId\b|\bmRecoveryMin\b|RecoveryReadState|\bmRecoveryRead\b/.test(codeOnly),
     'Recovery must use raw ActivityMonitor hours only');
@@ -403,12 +481,12 @@ assert(!/validMinutes|function display\(/.test(source('RecoveryTime')),
     'Minute formatting must be removed from the raw-hour recovery module');
 assert(!/Complications|requestUpdate|println/.test(methodText('readRecovery')),
     'Recovery must not use complications, force redraws, or retain diagnostic logging');
-assert(!/\b(drawStatus|drawSegments|buildHrSpark|mBattery|mBat|mElev|mStatuteDist)\b/.test(codeOnly),
-    'Removed footer or old gauge code unexpectedly remains');
-assert(!/getSystemStats|\.battery\b|\.altitude\b/.test(codeOnly),
-    'Removed battery/elevation reads unexpectedly remain');
+assert(!/\b(drawStatus|drawSegments|buildHrSpark|mBattery|mBat|mElev|mStatuteDist|drawRowB|mCal|mFloors|mIntWeek|mIntGoal|MoistureRotation|mMoistureTimer)\b/.test(codeOnly),
+    'Removed footer, RowB (intensity/calories/floors), or moisture rotation code unexpectedly remains');
+assert(!/getSystemStats|\.battery\b|\.altitude\b|\.calories\b|\.floorsClimbed\b|\.activeMinutesWeek/.test(codeOnly),
+    'Removed battery/elevation/calorie/floor/intensity reads unexpectedly remain');
 assert(!/\"WX\"|\"BAT\"|\"ELEV\"/.test(codeOnly),'Removed footer labels unexpectedly remain');
-assert(/drawSpark\(dc, cx,[^;]*mStressSpark, true\)/.test(codeOnly),'Stress history must be drawn in the old stress column');
-assert(/drawSpark\(dc, colHr,[^;]*mHrSpark, false\)/.test(codeOnly),'HR history must keep its original column');
-console.log('PASS removed footer/gauge code and sensor reads; live numbers remain separate from history rendering');
+assert(!/\"P\",\s*Pal\.PEAK_ICON[\s\S]{0,120}pStr/.test(methodText('drawRing')),
+    'Top 12 o\'clock mark must not duplicate peak degrees text');
+console.log('PASS removed RowB (intensity/calories/floors), rotation timer, and top peak-text duplication');
 console.log('All candidate host checks passed. Garmin VM/device timing and native data freshness remain unverified here.');

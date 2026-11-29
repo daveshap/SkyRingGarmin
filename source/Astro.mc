@@ -66,11 +66,20 @@ module Astro {
         return (Math.acos(c) / RAD).toDouble();
     }
 
+    // Exact apparent solar clock minute (0..1439) for any UTC timestamp using
+    // the cached solar offset (longitude + equation of time, in seconds).
+    // Lets 1-Hz awake frames roll the solar hero clock on the true solar minute
+    // boundary rather than waiting up to 59s for the next civil minute refresh.
+    function solarMinuteAt(unix as Number, solarOffsetSec as Number) as Number {
+        var daySec = ((unix + solarOffsetSec) % 86400 + 86400) % 86400;
+        return (daySec / 60).toNumber();
+    }
+
     // unix: UTC seconds. lat/lon: degrees (east positive). tzSec: local offset incl. DST.
     function compute(unix as Number, lat as Float, lon as Float, tzSec as Number) as Dictionary {
         var d = unix.toDouble() / 86400.0d - 10957.5d;   // days since J2000.0
 
-        // --- Sun ---
+        // --- Sun (USNO Astronomical Almanac approximation, ~1 arcmin) ---
         var g = w360(357.529d + 0.98560028d * d);
         var q = w360(280.459d + 0.98564736d * d);
         var sunLon = w360(q + 1.915d * sind(g) + 0.020d * sind(2.0d * g));
@@ -83,6 +92,7 @@ module Astro {
         var meanH = w360((utcH + lon / 15.0d) * 15.0d) / 15.0d;                  // mean solar time
         var trueH = w360((utcH + lon / 15.0d + eqtMin / 60.0d) * 15.0d) / 15.0d; // sundial time
         var sunH = (trueH - 12.0d) * 15.0d;               // hour angle, -180..180, 0 = solar noon
+        var offsetSec = Fmt.round(lon.toDouble() * 240.0d + eqtMin * 60.0d);
 
         // Sun elevation above the horizon now, and today's maximum (at solar noon).
         var sunAlt = asind(sind(lat) * sind(sunDec) + cosd(lat) * cosd(sunDec) * cosd(sunH));
@@ -95,16 +105,18 @@ module Astro {
         var hAstro = hourAngle(-18.0d, lat, sunDec);
 
         // Local clock minutes of sunrise / sunset (-1 when the sun does not rise or set).
-        var noonUtcH = 12.0d - lon / 15.0d - eqtMin / 60.0d;
-        var tzH = tzSec.toDouble() / 3600.0d;
+        var noonLocalMin = (12.0d - lon / 15.0d - eqtMin / 60.0d) * 60.0d + tzSec.toDouble() / 60.0d;
+        var riseSpanMin = hRise * 4.0d;
         var riseMin = -1;
         var setMin = -1;
         if (hRise > 0.0d && hRise < 180.0d) {
-            riseMin = (w360((noonUtcH - hRise / 15.0d + tzH) * 15.0d) / 15.0d * 60.0d + 0.5d).toNumber() % 1440;
-            setMin = (w360((noonUtcH + hRise / 15.0d + tzH) * 15.0d) / 15.0d * 60.0d + 0.5d).toNumber() % 1440;
+            var rm = Fmt.round(noonLocalMin - riseSpanMin);
+            var sm = Fmt.round(noonLocalMin + riseSpanMin);
+            riseMin = ((rm % 1440) + 1440) % 1440;
+            setMin = ((sm % 1440) + 1440) % 1440;
         }
 
-        // Minutes until the next horizon crossing.
+        // Rounded minutes until the next horizon crossing (never 0m while still before crossing).
         var up = (sunH > -hRise) && (sunH < hRise);
         var toNext;
         if (up) {
@@ -113,6 +125,10 @@ module Astro {
             toNext = 360.0d - sunH - hRise;
         } else {
             toNext = -hRise - sunH;
+        }
+        var nextMin = (toNext * 4.0d + 0.5d).toNumber();
+        if (nextMin < 1 && toNext > 0.0d) {
+            nextMin = 1;
         }
 
         // Lunar periodic ephemeris: phase, local hour angle, apparent altitude.
@@ -124,6 +140,7 @@ module Astro {
             :peak => peak.toFloat(),
             :trueMin => (trueH * 60.0d).toNumber() % 1440,
             :meanMin => (meanH * 60.0d).toNumber() % 1440,
+            :solarOffsetSec => offsetSec,
             :hRise => hRise.toFloat(),
             :hGold => hGold.toFloat(),
             :hCivil => hCivil.toFloat(),
@@ -132,7 +149,7 @@ module Astro {
             :riseMin => riseMin,
             :setMin => setMin,
             :sunUp => up,
-            :nextMin => (toNext / 15.0d * 60.0d).toNumber(),
+            :nextMin => nextMin,
             :moonH => lunar[:hourAngle],
             :moonRing => moonRingAngle(lunar[:hourAngle], lunar[:altitude], lunar[:azimuth]),
             :moonAlt => lunar[:altitude],
