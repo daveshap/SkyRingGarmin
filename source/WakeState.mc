@@ -4,7 +4,7 @@ import Toybox.System;
 // Display mode is the source of truth on the FR965. Lifecycle callbacks are
 // advisory: missing/delayed callbacks must never latch an awake display black.
 module WakeState {
-    function resolve(mode, sleeping as Boolean, visible as Boolean) as Number {
+    function resolve(mode as Number?, sleeping as Boolean, visible as Boolean) as Number {
         if (mode != null) {
             return mode;
         }

@@ -6,6 +6,13 @@ import Toybox.Math;
 module DaySteps {
     var beforeMonth as Array<Number> = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
 
+    // Shifts a historical local-midnight `startOfDay` epoch timestamp (+12 hours -> local noon)
+    // before passing to `Gregorian.info()` so Fall-Back DST (-1h) or westward travel (up to -11h)
+    // never rolls `00:00:00` backward into `23:00` of the previous calendar date.
+    function historyNoonAnchorSec(startOfDaySec as Number) as Number {
+        return startOfDaySec + 43200;
+    }
+
     function dayNumber(year as Number, month as Number, day as Number) as Number {
         var y = year - 1;
         var total = 365 * y + Math.floor(y / 4.0d).toNumber()
@@ -19,7 +26,7 @@ module DaySteps {
 
     // Each input record is [serial local date, steps, optional step goal].
     // The original three-argument entry point keeps callers without goals valid.
-    function summarize(today as Number, liveSteps, records as Array) as Dictionary {
+    function summarize(today as Number, liveSteps as Number?, records as Array) as Dictionary {
         return summarizeWithGoals(today, liveSteps, null, records);
     }
 
@@ -28,7 +35,7 @@ module DaySteps {
     // older days, and today's history because the live counter owns today.
     // Goals belong to the same accepted daily record as the steps. In particular,
     // today's adaptive goal must never be substituted for an unknown past goal.
-    function summarizeWithGoals(today as Number, liveSteps, liveGoal, records as Array) as Dictionary {
+    function summarizeWithGoals(today as Number, liveSteps as Number?, liveGoal as Number?, records as Array) as Dictionary {
         var bars = new [7] as Array<Number or Null>;
         var goals = new [7] as Array<Number or Null>;
         for (var i = 0; i < 7; i++) { bars[i] = null; goals[i] = null; }

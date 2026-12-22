@@ -62,11 +62,11 @@ function method(name) {
     return eval('(' + translate(code) + ')');
 }
 
-const colors = { c:'SUN',p:'SUN',t:'SUN',n:'MOON',q:'MOON',C:'CLOUD',f:'FOG',r:'RAIN',s:'SNOW',w:'WIND' };
+const colors = { c:'SUN',p:'SUN',t:'SUN',C:'CLOUD',f:'FOG',r:'RAIN',s:'SNOW',w:'WIND' };
 for (const [ch, color] of Object.entries(colors)) {
     assert.equal(ChartColors.condition(mcString(ch)), ChartColors['WEATHER_' + color], ch);
 }
-for (const ch of ['?', 'future']) assert.equal(ChartColors.condition(mcString(ch)), Pal.DIMMER);
+for (const ch of ['?', 'n', 'q', 'future']) assert.equal(ChartColors.condition(mcString(ch)), Pal.DIMMER);
 
 // Prove that this harness detects the former identity-comparison bug.
 const mutantBody = block(source('ChartColors'), 'function condition(')
@@ -90,11 +90,10 @@ const dcMock = {
 };
 
 const drawConditionIconScaled = method('drawConditionIconScaled');
-const drawConditionIcon = method('drawConditionIcon');
 for (const [ch, color] of Object.entries(colors)) {
     calls = [];
-    drawConditionIcon(dcMock, 0, 0, mcString(ch));
-    const overlay = ['p','q'].includes(ch) ? 'g' : ['r','s','t'].includes(ch) ? 'k' : null;
+    drawConditionIconScaled(dcMock, 0, 0, mcString(ch), 1.0);
+    const overlay = (ch === 'p') ? 'g' : ['r','s','t'].includes(ch) ? 'k' : null;
     assert(calls.every(c => c.font === fI34), 'Outer-ring condition icons must use upgraded 34x34 fI34 atlas');
     assert.deepEqual(calls.map(c => [c.glyph, c.color]), [[ch, ChartColors['WEATHER_' + color]],
         ...(overlay ? [[overlay, ChartColors.WEATHER_CLOUD]] : [])]);
@@ -104,7 +103,9 @@ for (const [ch, color] of Object.entries(colors)) {
     assert.equal(calls[0].color, Pal.scale(ChartColors['WEATHER_' + color], 0.55));
     if (overlay) assert.equal(calls[1].color, Pal.scale(ChartColors.WEATHER_CLOUD, 0.55));
 }
-console.log('PASS 34x34 drawConditionIcon & below-horizon ring dimming');
+assert(/var wxStale = \(mWxAgeMin != null\) && \(\(mWxAgeMin as Number\) > Lay\.STALE_MIN\);/.test(source('SkyRingView')),
+    'Sky Ring sun marker must suppress >2h stale weather overlays');
+console.log('PASS 34x34 drawConditionIconScaled, stale ring weather suppression & below-horizon ring dimming');
 
 const ringSunGlyph = method('ringSunGlyph');
 for (const [code, expected] of [
@@ -122,7 +123,7 @@ for (const [code, expected] of [
 console.log('PASS Sky Ring solar condition marker: weather conditions mapped without duplicating the Moon');
 
 // Top Celestial Crown (SOL/EQU ##d | UV # | FULL/NEW ##d) + 3-field bottom weather + conditional Recovery pill!
-let mWxAgeMin = 0, mUv = 3, mTempC = 15.6, mHum = 42, mDewC = 2.8, mStatuteTemp = true, mRecoveryHours = 0;
+let mLocApprox = false, mWxAgeMin = 0, mUv = 3, mTempC = 15.6, mHum = 42, mDewC = 2.8, mStatuteTemp = true, mRecoveryHours = 0;
 let mAstro = { seasonIsSol: true, seasonQuad: 2, seasonDays: 22, waxing: true, syzygyDays: 4, south: false };
 const tempStr = method('tempStr'), drawThermometerIcon = method('drawThermometerIcon');
 const seasonAccent = method('seasonAccent'), drawTopUv = method('drawTopUv'), drawTopCrown = method('drawTopCrown'), drawEnv = method('drawEnv');
@@ -147,6 +148,14 @@ assert.equal(textCall(calls, 'EQU').color, Pal.MINT);
 assert(textCall(calls, '89d'));
 assert.equal(textCall(calls, 'NEW').color, Pal.LUNAR_LABEL);
 assert(textCall(calls, '14d'));
+
+// Unlocated state suppresses UV index to honest UV -- and uses neutral gold SOL/EQU accent
+mLocApprox = true;
+calls = [];
+drawTopCrown(dcMock, 227, 227);
+assert(textCall(calls, '--'), 'Unlocated state must suppress UV to --');
+assert.equal(textCall(calls, 'EQU').color, Pal.GOLD);
+mLocApprox = false;
 
 // Verify brighter Moon palette both above and below horizon!
 assert(Pal.MOON_LIT === 0xFAFCFF && Pal.MOON_LIT_DOWN === 0xCDD6F2, 'Moon palette must use brightened pearl/silver tones');

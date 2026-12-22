@@ -1,3 +1,4 @@
+import Toybox.Lang;
 import Toybox.Test;
 
 // Independent USNO Hillsborough, NC reference: 2026-09-24 20:00 EDT.
@@ -96,5 +97,11 @@ function celestialCrownCountdownsMatchUSNO(logger) {
     Test.assertEqual(a[:seasonDays], 22);
     Test.assertEqual(a[:waxing], false);
     Test.assertEqual(a[:syzygyDays], 9);
+
+    // 3 minutes before sunset on Sep 24, 2026 (23:07 UTC): sunUp is true and apparent INCL
+    // includes Bennett refraction so Fmt.round(alt) is 0 deg (never -1 deg while sun is up!).
+    var preSet = Astro.compute(1790291220, 36.075, -79.10, -14400);
+    Test.assertEqual(preSet[:sunUp], true);
+    Test.assert(Fmt.round(preSet[:alt] as Float) >= 0);
     return true;
 }

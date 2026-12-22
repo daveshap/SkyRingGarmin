@@ -67,9 +67,9 @@ module Lay {
     const REC_PILL_W = 124;
     const REC_PILL_H = 34;
 
-    const STALE_MIN = 120;      // soften weather reading text when data is older than this
+    const STALE_MIN = 120;      // soften weather reading text & suppress stale ring weather after 2h
     const HOLD_SEC = 1800;      // keep the last good stress reading this long
-    const HISTORY_SAMPLES = 1024; // per series; preserve gaps if native data exceeds this bound
+    const HISTORY_SAMPLES = 360; // 6h of 1-min samples; tight bound for 4h window
 }
 
 class SkyRingView extends WatchUi.WatchFace {
@@ -102,16 +102,24 @@ class SkyRingView extends WatchUi.WatchFace {
     private var aL20 as Number = 0;
     private var aL18 as Number = 0;
 
-    // Mode and cache control
+    // Mode, wake vitals, and graphics-pool BufferedBitmap 1-Hz frame cache
     private var mRefreshKey as Number = -1;
+    private var mVitalsRev as Number = 0;
     private var mVisible as Boolean = false;
     private var mSleeping as Boolean = false;
     private var mLastDisplayMode as Number = System.DISPLAY_MODE_OFF;
     private var mLastFrameAt as Number = -1;
-    private var mComplicationsDirty as Boolean = true;
-    private var mHrHistory = null;
+    private var mHrHistory as Number? = null;
     private var mHrHistoryPollAt as Number = -1;
     private var mHrHistorySampleAt as Number = 0;
+    private var mStressHistPollAt as Number = -1;
+
+    private var mFrameBufRef as Graphics.BufferedBitmapReference? = null;
+    private var mFrameCacheValid as Boolean = false;
+    private var mCachedMinKey as Number = -1;
+    private var mCachedRev as Number = -1;
+    private var mCachedSolarMin as Number = -2;
+    private var mCachedHr as Number = -2;
 
     // Sky & precomputed minute-cached ring slices ([startDeg, endDeg, color, ...])
     private var mAstro as Dictionary? = null;
@@ -160,21 +168,14 @@ class SkyRingView extends WatchUi.WatchFace {
             mSavedLoc = null;
         }
 
-        // Only stress uses complications. Recovery reads native ActivityMonitor hours.
+        // Query stress complication ID on demand during wake/minute refreshes ONLY.
+        // Do NOT call subscribeToUpdates() so Garmin's Complications broker never wakes
+        // the Connect IQ VM asynchronously 24/7 during sleep, glances, or activities.
         if (Toybox has :Complications) {
             try {
                 mStressId = new Complications.Id(Complications.COMPLICATION_TYPE_STRESS);
             } catch (e) {
-            }
-            try {
-                Complications.registerComplicationChangeCallback(method(:onComplicationChanged));
-            } catch (e) {
-            }
-            if (mStressId != null) {
-                try {
-                    Complications.subscribeToUpdates(mStressId);
-                } catch (e) {
-                }
+                mStressId = null;
             }
         }
     }
@@ -229,32 +230,27 @@ class SkyRingView extends WatchUi.WatchFace {
         mVisible = true;
         mSleeping = false;
         mLastFrameAt = -1;
-        mRefreshKey = -1;
-        mHrHistoryPollAt = -1;
-        WatchUi.requestUpdate();
+        mFrameCacheValid = false;
     }
 
     function onHide() as Void {
         mVisible = false;
         mLastDisplayMode = System.DISPLAY_MODE_OFF;
         mLastFrameAt = -1;
+        mFrameCacheValid = false;
+        mFrameBufRef = null;
     }
 
     function onEnterSleep() as Void {
         mSleeping = true;
         mLastDisplayMode = System.DISPLAY_MODE_LOW_POWER;
-        // Clear the last visible frame; there is deliberately no always-on face.
-        if (mVisible) {
-            WatchUi.requestUpdate();
-        }
+        mFrameCacheValid = false;
     }
 
     function onExitSleep() as Void {
         mSleeping = false;
         mLastFrameAt = -1;
-        mRefreshKey = -1;
-        mHrHistoryPollAt = -1;
-        WatchUi.requestUpdate();
+        mFrameCacheValid = false;
     }
 
     private function displayMode() as Number {
@@ -266,11 +262,29 @@ class SkyRingView extends WatchUi.WatchFace {
         return displayMode() == System.DISPLAY_MODE_HIGH_POWER;
     }
 
-    function onComplicationChanged(id as Complications.Id) as Void {
-        mComplicationsDirty = true;
-        if (isAwake()) {
-            WatchUi.requestUpdate();
+    private function resolveFrameBuffer(w as Number, h as Number) as Graphics.BufferedBitmap? {
+        if (!(Graphics has :createBufferedBitmap) || w <= 0 || h <= 0) {
+            return null;
         }
+        try {
+            if (mFrameBufRef == null) {
+                mFrameBufRef = Graphics.createBufferedBitmap({
+                    :width => w,
+                    :height => h
+                });
+                mFrameCacheValid = false;
+            }
+            if (mFrameBufRef != null) {
+                var res = (mFrameBufRef as Graphics.BufferedBitmapReference).get();
+                if (res instanceof Graphics.BufferedBitmap) {
+                    return res as Graphics.BufferedBitmap;
+                }
+            }
+        } catch (e) {
+            mFrameBufRef = null;
+            mFrameCacheValid = false;
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ update
@@ -281,45 +295,102 @@ class SkyRingView extends WatchUi.WatchFace {
             mLastDisplayMode = mode;
             return;
         }
-        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
-        dc.clear();
         if (mode != System.DISPLAY_MODE_HIGH_POWER) {
+            dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
+            dc.clear();
             mLastDisplayMode = mode;
+            mFrameCacheValid = false;
             return;
-        }
-        var cx = dc.getWidth() / 2;
-        var cy = dc.getHeight() / 2;
-        if (dc has :setAntiAlias) {
-            dc.setAntiAlias(true);
         }
 
         var clock = System.getClockTime();
         var now = Time.now();
         var nowSec = now.value();
-        if (WakeState.needsRefresh(mode, mLastDisplayMode, mLastFrameAt, nowSec)) {
-            mRefreshKey = -1;
-            mHrHistoryPollAt = -1;
-        }
+        var wokeOrGap = WakeState.needsRefresh(mode, mLastDisplayMode, mLastFrameAt, nowSec);
+        var clockRolledBack = (mLastFrameAt >= 0 && nowSec < mLastFrameAt);
         mLastDisplayMode = mode;
         mLastFrameAt = nowSec;
-        var key = nowSec / 60;
-        if (key != mRefreshKey) {
+
+        var key = (nowSec / 60).toNumber();
+        if (key != mRefreshKey || clockRolledBack || mAstro == null) {
             refresh(now, clock);
             mRefreshKey = key;
-            mComplicationsDirty = false;
-        } else if (mComplicationsDirty) {
-            readStress(now);
-            mComplicationsDirty = false;
+            mVitalsRev += 1;
+        } else if (wokeOrGap) {
+            // Same-minute wrist wake: keep 1-minute Meeus astronomy, Sky Ring slices, Weather & Date cached,
+            // and only poll lightweight live Steps, Recovery, and Stress!
+            refreshWakeVitals(now);
+            mVitalsRev += 1;
         }
         if (mAstro == null) {
             return;
         }
 
+        var a = mAstro as Dictionary;
+        var solarMin = mLocApprox
+            ? -1
+            : ((a[:solarOffsetSec] != null)
+                ? Astro.solarMinuteAt(nowSec, a[:solarOffsetSec] as Number)
+                : (a[:trueMin] as Number));
+        var hrVal = currentHr(nowSec);
+        var hrKey = (hrVal != null) ? Fmt.round(hrVal) : -1;
+
+        var w = dc.getWidth();
+        var h = dc.getHeight();
+        var bmp = resolveFrameBuffer(w, h);
+        if (bmp != null) {
+            if (!mFrameCacheValid
+                    || mCachedMinKey != key
+                    || mCachedRev != mVitalsRev
+                    || mCachedSolarMin != solarMin
+                    || mCachedHr != hrKey) {
+                var bdc = bmp.getDc();
+                renderFace(bdc, w / 2, h / 2, nowSec, clock, hrVal);
+                mCachedMinKey = key;
+                mCachedRev = mVitalsRev;
+                mCachedSolarMin = solarMin;
+                mCachedHr = hrKey;
+                mFrameCacheValid = true;
+            }
+            dc.drawBitmap(0, 0, bmp);
+            return;
+        }
+
+        renderFace(dc, w / 2, h / 2, nowSec, clock, hrVal);
+    }
+
+    private function renderFace(
+        dc as Graphics.Dc,
+        cx as Number,
+        cy as Number,
+        nowSec as Number,
+        clock as System.ClockTime,
+        hrVal
+    ) as Void {
+        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
+        dc.clear();
+        if (dc has :setAntiAlias) {
+            dc.setAntiAlias(true);
+        }
         drawRing(dc, cx, cy);
         drawHeader(dc, cx, cy, nowSec, clock);
-        drawVitals(dc, cx, cy, nowSec);
+        drawVitalsWithHr(dc, cx, cy, hrVal);
         drawRowA(dc, cx, cy);
         drawEnv(dc, cx, cy);
+    }
+
+    private function refreshWakeVitals(now as Time.Moment) as Void {
+        readStress(now);
+        var am = null;
+        if (Toybox has :ActivityMonitor) {
+            try {
+                am = ActivityMonitor.getInfo();
+            } catch (e) {
+                am = null;
+            }
+        }
+        readActivityFrom(now, am);
+        readRecoveryFrom(am);
     }
 
     private function refresh(now as Time.Moment, clock as System.ClockTime) as Void {
@@ -397,8 +468,9 @@ class SkyRingView extends WatchUi.WatchFace {
             var cached = mSavedLoc as Array;
             return [cached[0].toFloat(), cached[1].toFloat()];
         }
+        // Strictly no guessed Equator / time-zone-meridian solar coordinates or broken clock.dst math!
         mLocApprox = true;
-        return [0.0, (clock.timeZoneOffset - clock.dst).toFloat() / 240.0];
+        return [0.0, 0.0];
     }
 
     private function validDeg(deg) as Boolean {
@@ -434,33 +506,41 @@ class SkyRingView extends WatchUi.WatchFace {
     }
 
     private function readStress(now as Time.Moment) as Void {
+        var nowSec = now.value();
         var v = null;
-        var observedAt = now.value();
+        var observedAt = nowSec;
         if (mStressId != null) {
             try {
-                v = Complications.getComplication(mStressId).value;
+                var raw = Complications.getComplication(mStressId).value;
+                if (raw instanceof Number || raw instanceof Float || raw instanceof Double || raw instanceof Long) {
+                    var num = (raw as Numeric).toFloat();
+                    if (num >= 0.0 && num <= 100.0) {
+                        v = num;
+                    }
+                }
             } catch (e) {
                 v = null;
             }
         }
-        if (v != null && (v.toNumber() < 0 || v.toNumber() > 100)) {
-            v = null;
-        }
         if (v == null && (Toybox has :SensorHistory) && (SensorHistory has :getStressHistory)) {
-            var sample = firstValid(SensorHistory.getStressHistory({
-                :period => new Time.Duration(Lay.HOLD_SEC),
-                :order => SensorHistory.ORDER_NEWEST_FIRST
-            }), now);
-            if (sample != null) {
-                var pair = sample as Array;
-                v = pair[0];
-                observedAt = pair[1];
+            // Throttle SensorHistory fallback scan to once per 60s when live stress is null (e.g. while walking)
+            if (mStressHistPollAt < 0 || nowSec < mStressHistPollAt || nowSec - mStressHistPollAt >= 60) {
+                mStressHistPollAt = nowSec;
+                var sample = firstValid(SensorHistory.getStressHistory({
+                    :period => new Time.Duration(Lay.HOLD_SEC),
+                    :order => SensorHistory.ORDER_NEWEST_FIRST
+                }), now);
+                if (sample != null) {
+                    var pair = sample as Array;
+                    v = pair[0];
+                    observedAt = pair[1];
+                }
             }
         }
         if (v != null) {
             mStress = v;
             mStressAt = observedAt;
-        } else if (now.value() - mStressAt > Lay.HOLD_SEC) {
+        } else if (nowSec < mStressAt || nowSec - mStressAt > Lay.HOLD_SEC) {
             mStress = null;
         }
     }
@@ -478,7 +558,10 @@ class SkyRingView extends WatchUi.WatchFace {
                 for (var i = 0; i < hist.size(); i++) {
                     var h = hist[i];
                     if (h != null && h.startOfDay != null && h.steps != null) {
-                        var hd = Gregorian.info(h.startOfDay, Time.FORMAT_SHORT);
+                        // Anchor historical midnight +12h to local noon so Fall-Back DST / westward travel
+                        // never rolls 00:00 backward into 23:00 of the previous calendar date!
+                        var noonAnchor = new Time.Moment(DaySteps.historyNoonAnchorSec(h.startOfDay.value()));
+                        var hd = Gregorian.info(noonAnchor, Time.FORMAT_SHORT);
                         var dayGoal = (h has :stepGoal) ? h.stepGoal : null;
                         records.add([DaySteps.dayNumber(hd.year, hd.month, hd.day), h.steps, dayGoal]);
                     }
@@ -524,17 +607,6 @@ class SkyRingView extends WatchUi.WatchFace {
         mRecoveryHours = null;
         if (info != null && (info has :timeToRecovery)) {
             mRecoveryHours = RecoveryTime.validHours(info.timeToRecovery);
-        }
-    }
-
-    private function readRecovery() as Void {
-        mRecoveryHours = null;
-        if (Toybox has :ActivityMonitor) {
-            try {
-                readRecoveryFrom(ActivityMonitor.getInfo());
-            } catch (e) {
-                mRecoveryHours = null;
-            }
         }
     }
 
@@ -786,25 +858,29 @@ class SkyRingView extends WatchUi.WatchFace {
         glyph(dc, cx - Lay.ICON_SMALL / 2, cy + Lay.NOON_ICON_Y, fI16, "P", Pal.PEAK_ICON);
         drawTopCrown(dc, cx, cy);
 
-        // Brightened 24px Moon disc (r=12) on its local sky projection.
+        // Brightened 24px Moon disc (r=12) on its local sky projection (integer-aligned cutout, disc & limb).
         var mp = polar(cx, cy, Lay.MARKER_R, a[:moonRing] as Float);
+        var mx = Fmt.round(mp[0]);
+        var my = Fmt.round(mp[1]);
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(mp[0], mp[1], Lay.MOON_DISC_R + 2);
+        dc.fillCircle(mx, my, Lay.MOON_DISC_R + 2);
         var moonUp = a[:moonUp] as Boolean;
         var moonLit = moonUp ? Pal.MOON_LIT : Pal.MOON_LIT_DOWN;
         var moonRim = moonUp ? Pal.MOON_RIM : Pal.MOON_RIM_DOWN;
-        drawMoon(dc, mp[0], mp[1], Lay.MOON_DISC_R, a[:illum] as Float, a[:waxing] as Boolean, a[:south] as Boolean,
+        drawMoon(dc, mx, my, Lay.MOON_DISC_R, a[:illum] as Float, a[:waxing] as Boolean, a[:south] as Boolean,
             moonLit, Pal.MOON_DARK);
         dc.setPenWidth(1);
         dc.setColor(moonRim, Graphics.COLOR_TRANSPARENT);
-        dc.drawCircle(mp[0], mp[1], Lay.MOON_DISC_R + 0.5);
+        dc.drawCircle(mx, my, Lay.MOON_DISC_R + 0.5);
 
-        // +21.5% Larger (34x34) weather-aware solar marker on the Sky Ring.
+        // +21.5% Larger (34x34) weather-aware solar marker on the Sky Ring (reverts to plain Sun when weather >2h stale).
         var sx = Fmt.round(sp[0]);
         var sy = Fmt.round(sp[1]);
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(sx, sy, 16);
-        drawConditionIconScaled(dc, sx - 17, sy - 17, ringSunGlyph(mCond), sunUp ? 1.0 : 0.55);
+        var wxStale = (mWxAgeMin != null) && ((mWxAgeMin as Number) > Lay.STALE_MIN);
+        var sunGlyph = wxStale ? "c" : ringSunGlyph(mCond);
+        drawConditionIconScaled(dc, sx - 17, sy - 17, sunGlyph, sunUp ? 1.0 : 0.55);
     }
 
     private function seasonAccent(quad as Number, south as Boolean) as Number {
@@ -830,10 +906,10 @@ class SkyRingView extends WatchUi.WatchFace {
         dc.drawLine(cx - Lay.CROWN_DIV_X, crownY - 20, cx - Lay.CROWN_DIV_X, crownY - 2);
         dc.drawLine(cx + Lay.CROWN_DIV_X, crownY - 20, cx + Lay.CROWN_DIV_X, crownY - 2);
 
-        // Left: Solstice / Equinox countdown (SOL ##d / EQU ##d)
+        // Left: Solstice / Equinox countdown (SOL ##d / EQU ##d; neutral gold if hemisphere unknown)
         var sLbl = (a[:seasonIsSol] as Boolean) ? "SOL" : "EQU";
         var sVal = (a[:seasonDays] as Number).format("%d") + "d";
-        var sCol = seasonAccent(a[:seasonQuad] as Number, a[:south] as Boolean);
+        var sCol = mLocApprox ? Pal.GOLD : seasonAccent(a[:seasonQuad] as Number, a[:south] as Boolean);
         var sValCol = Pal.lerp(sCol, Pal.INK, 0.70);
         var sw1 = tw(dc, sLbl, fL18);
         var sw2 = tw(dc, sVal, fN25);
@@ -854,7 +930,7 @@ class SkyRingView extends WatchUi.WatchFace {
     private function drawTopUv(dc as Graphics.Dc, cx as Number, cy as Number) as Void {
         var stale = (mWxAgeMin != null) && ((mWxAgeMin as Number) > Lay.STALE_MIN);
         var uvShown = null;
-        if ((mUv instanceof Number || mUv instanceof Float) && mUv >= 0) {
+        if (!mLocApprox && (mUv instanceof Number || mUv instanceof Float) && mUv >= 0) {
             uvShown = Fmt.round(mUv);
         }
         var uvCol = ChartColors.uvIndex(uvShown);
@@ -864,7 +940,7 @@ class SkyRingView extends WatchUi.WatchFace {
         var valW = tw(dc, uvStr, fN34);
         var ux = cx - (lblW + 5 + valW) / 2;
         text(dc, ux, cy + Lay.UV_TOP_Y, fL22, aL22, uvCol, "UV");
-        text(dc, ux + lblW + 5, cy + Lay.UV_TOP_Y, fN34, aN34, uvValCol, uvStr);
+        text(dc, ux + lblW + 5, cy + Lay.UV_TOP_Y + ((uvShown == null) ? 4 : 0), fN34, aN34, uvValCol, uvStr);
     }
 
     private function drawMoon(dc as Graphics.Dc, xf as Numeric, yf as Numeric, r as Number, k as Float,
@@ -916,16 +992,21 @@ class SkyRingView extends WatchUi.WatchFace {
             nowSec as Number, clock as System.ClockTime) as Void {
         var a = mAstro as Dictionary;
 
-        // Center Hero: 12-hour Apparent Solar Time (no redundant SOLAR label above!)
-        var solarMin = (a[:solarOffsetSec] != null)
-            ? Astro.solarMinuteAt(nowSec, a[:solarOffsetSec] as Number)
-            : (a[:trueMin] as Number);
-        var sp = Fmt.clock12(solarMin);
-        var solarDigits = (mLocApprox ? "~" : "") + sp[0];
-        var solarAmPm = sp[1];
+        // Center Hero: 12-hour Apparent Solar Time (strictly "--:--" when location is unknown—zero meridian/DST guesses!)
+        var solarDigits = "--:--";
+        var solarAmPm = "";
+        if (!mLocApprox) {
+            var solarMin = (a[:solarOffsetSec] != null)
+                ? Astro.solarMinuteAt(nowSec, a[:solarOffsetSec] as Number)
+                : (a[:trueMin] as Number);
+            var sp = Fmt.clock12(solarMin);
+            solarDigits = sp[0];
+            solarAmPm = sp[1];
+        }
 
-        var heroFont = (solarDigits.length() <= 4) ? fHero : fTime;
-        var heroAsc = (solarDigits.length() <= 4) ? aHero : aTime;
+        var useHero = mLocApprox || (solarDigits.length() <= 4);
+        var heroFont = useHero ? fHero : fTime;
+        var heroAsc = useHero ? aHero : aTime;
         if (tw(dc, solarDigits, heroFont) > 152) {
             heroFont = fTime;
             heroAsc = aTime;
@@ -935,13 +1016,17 @@ class SkyRingView extends WatchUi.WatchFace {
             heroAsc = aN48;
         }
         var sdW = tw(dc, solarDigits, heroFont);
-        var apW = tw(dc, solarAmPm, fL22);
-        var totSolarW = sdW + 4 + apW;
-        var hx = cx - totSolarW / 2 + 2;
+        var hasAmPm = (solarAmPm.length() > 0);
+        var apW = hasAmPm ? tw(dc, solarAmPm, fL22) : 0;
+        var totSolarW = hasAmPm ? (sdW + 4 + apW) : sdW;
+        var hx = cx - totSolarW / 2 + (hasAmPm ? 2 : 0);
         var solarLeft = hx;
         var solarRight = hx + totSolarW;
-        text(dc, hx, cy + Lay.SOLAR_TIME_Y, heroFont, heroAsc, Pal.GOLD, solarDigits);
-        text(dc, hx + sdW + 4, cy + Lay.SOLAR_TIME_Y, fL22, aL22, Pal.PEAK_TEXT, solarAmPm);
+        var solarBaseY = cy + Lay.SOLAR_TIME_Y + (mLocApprox ? 10 : 0);
+        text(dc, hx, solarBaseY, heroFont, heroAsc, mLocApprox ? Pal.SUBTLE : Pal.GOLD, solarDigits);
+        if (hasAmPm) {
+            text(dc, hx + sdW + 4, cy + Lay.SOLAR_TIME_Y, fL22, aL22, Pal.PEAK_TEXT, solarAmPm);
+        }
 
         // Dynamically center Date (left) and Civil/Atomic Clock (right) in the
         // exact free space between the Solar Time block and the Sky Ring!
@@ -964,7 +1049,7 @@ class SkyRingView extends WatchUi.WatchFace {
 
         // Sundial Telemetry Strip: INCL (now) | PEAK (solar noon max) | TO SUNSET / TO SUNRISE
         if (mLocApprox) {
-            textC(dc, cx, cy - 4, fN28, aN28, Pal.DIM, "location needed");
+            textC(dc, cx, cy - 4, fN25, aN25, Pal.SUBTLE, "location needed");
             return;
         }
 
@@ -1021,6 +1106,10 @@ class SkyRingView extends WatchUi.WatchFace {
 
     // Symmetric Bookend Inline Vitals: [Heart 77] [tall HR trace] | [tall Stress trace] [63 Stress]
     private function drawVitals(dc as Graphics.Dc, cx as Number, cy as Number, nowSec as Number) as Void {
+        drawVitalsWithHr(dc, cx, cy, currentHr(nowSec));
+    }
+
+    private function drawVitalsWithHr(dc as Graphics.Dc, cx as Number, cy as Number, hr) as Void {
         var base = cy + Lay.VIT_Y;
         var sparkW = (Lay.SPARK_OUTER_X - Lay.SPARK_INNER_X).toFloat();
         var hrSparkCx = cx - (Lay.SPARK_OUTER_X + Lay.SPARK_INNER_X) / 2;
@@ -1031,7 +1120,6 @@ class SkyRingView extends WatchUi.WatchFace {
         dc.drawLine(cx, base - 36, cx, base + 4);
 
         // Left Bookend: Heart icon + BPM + tall 36px 4-hour trace
-        var hr = currentHr(nowSec);
         var hrStr = (hr != null) ? Fmt.round(hr).format("%d") : "--";
         var hrFont = fN48;
         var hrAsc = aN48;
@@ -1273,11 +1361,6 @@ class SkyRingView extends WatchUi.WatchFace {
     }
 
     // Layered 34x34 outer-ring condition icon: vivid condition hue + silver cloud overlay.
-    private function drawConditionIcon(dc as Graphics.Dc, x as Numeric, y as Numeric,
-            ch as String) as Void {
-        drawConditionIconScaled(dc, x, y, ch, 1.0);
-    }
-
     private function drawConditionIconScaled(dc as Graphics.Dc, x as Numeric, y as Numeric,
             ch as String, factor as Float) as Void {
         var color = ChartColors.condition(ch);
@@ -1287,7 +1370,7 @@ class SkyRingView extends WatchUi.WatchFace {
             cloudColor = Pal.scale(cloudColor, factor);
         }
         glyph(dc, x, y, fI34, ch, color);
-        if (ch.equals("p") || ch.equals("q")) {
+        if (ch.equals("p")) {
             glyph(dc, x, y, fI34, "g", cloudColor);
         } else if (ch.equals("r") || ch.equals("s") || ch.equals("t")) {
             glyph(dc, x, y, fI34, "k", cloudColor);

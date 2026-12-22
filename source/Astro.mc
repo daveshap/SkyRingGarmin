@@ -57,6 +57,19 @@ module Astro {
         return atan2d(west, up).toFloat();
     }
 
+    // Standard Bennett atmospheric refraction (degrees), matching Lunar.mc and -0.833 deg rise/set
+    // so apparent INCL never reads -1 deg while the Sun's refracted disc is still above the horizon.
+    function apparentAlt(geoAlt as Double) as Double {
+        if (geoAlt > -1.0d && geoAlt < 89.0d) {
+            var bend = geoAlt + 10.3d / (geoAlt + 5.11d);
+            var refr = (1.02d / 60.0d) * cosd(bend) / sind(bend);
+            if (refr > 0.0d) {
+                return geoAlt + refr;
+            }
+        }
+        return geoAlt;
+    }
+
     // Hour angle (degrees, 0..180) at which the sun sits at altitude h0.
     // 180 = never goes below h0 that day, 0 = never reaches h0.
     function hourAngle(h0 as Numeric, lat as Numeric, dec as Numeric) as Double {
@@ -94,9 +107,11 @@ module Astro {
         var sunH = (trueH - 12.0d) * 15.0d;               // hour angle, -180..180, 0 = solar noon
         var offsetSec = Fmt.round(lon.toDouble() * 240.0d + eqtMin * 60.0d);
 
-        // Sun elevation above the horizon now, and today's maximum (at solar noon).
-        var sunAlt = asind(sind(lat) * sind(sunDec) + cosd(lat) * cosd(sunDec) * cosd(sunH));
-        var peak = 90.0d - (lat.toDouble() - sunDec).abs();
+        // Apparent sun elevation above the horizon now, and today's apparent maximum (at solar noon).
+        var geoSunAlt = asind(sind(lat) * sind(sunDec) + cosd(lat) * cosd(sunDec) * cosd(sunH));
+        var geoPeak = 90.0d - (lat.toDouble() - sunDec).abs();
+        var sunAlt = apparentAlt(geoSunAlt);
+        var peak = apparentAlt(geoPeak);
 
         var hRise = hourAngle(-0.833d, lat, sunDec);
         var hGold = hourAngle(6.0d, lat, sunDec);

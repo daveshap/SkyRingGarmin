@@ -25,11 +25,11 @@ function stepsMissingDaysStayMissing(logger) {
     Test.assertEqual(r[:count], 4);
     Test.assert(!r[:complete]);
     var bars = r[:bars] as Array;
-    Test.assertEqual(bars[1], null);
+    Test.assert(bars[1] == null);
     Test.assertEqual(bars[2], 0);
-    Test.assertEqual(bars[4], null);
+    Test.assert(bars[4] == null);
     var none = DaySteps.summarize(day, null, []);
-    Test.assertEqual(none[:sum], null);
+    Test.assert(none[:sum] == null);
     var live = DaySteps.summarize(day, 123, []);
     Test.assertEqual(live[:sum], 123);
     Test.assert(!live[:complete]);
@@ -74,9 +74,9 @@ function stepGoalsFollowTheirAcceptedDates(logger) {
     Test.assert(r[:complete]);
     Test.assertEqual(goals[0], 9000);
     Test.assertEqual(goals[1], 5000); // Later duplicate cannot change the goal.
-    Test.assertEqual(goals[2], null); // Cannot borrow a duplicate/today's goal.
+    Test.assert(goals[2] == null); // Cannot borrow a duplicate/today's goal.
     Test.assertEqual(goals[3], 6500); // Measured zero still owns its day's goal.
-    Test.assertEqual(goals[4], null);
+    Test.assert(goals[4] == null);
     Test.assertEqual(goals[5], 5500);
     Test.assertEqual(goals[6], 7000);
     Test.assertEqual(bars[6], 7500); // Live data always owns today.
@@ -92,13 +92,29 @@ function missingOrInvalidGoalsDoNotInventAchievement(logger) {
         [day - 2, -1, 5000], [day - 1, 4000, null]
     ]);
     var goals = r[:goals] as Array;
-    for (var i = 0; i < 7; i++) { Test.assertEqual(goals[i], null); }
+    for (var i = 0; i < 7; i++) { Test.assert(goals[i] == null); }
     Test.assertEqual(r[:sum], 16000);
     Test.assertEqual(r[:count], 5);
     // Preserve the old entry point and two-field records without assigning goals.
     var old = DaySteps.summarize(day, 100, [[day - 1, 200]]);
     Test.assertEqual(old[:sum], 300);
-    Test.assertEqual((old[:goals] as Array)[5], null);
-    Test.assertEqual((old[:goals] as Array)[6], null);
+    Test.assert((old[:goals] as Array)[5] == null);
+    Test.assert((old[:goals] as Array)[6] == null);
+    return true;
+}
+
+(:test)
+function historyNoonAnchorSurvivesFallBackDstAndWestwardTravel(logger) {
+    // Saturday Oct 31, 2026 00:00:00 EDT (UTC-4) = 1793419200 UTC.
+    // When read on Sunday Nov 1 in EST (UTC-5 = -18000s):
+    //   - Unanchored midnight (1793419200 - 18000 = 1793401200) falls on Friday Oct 30 23:00!
+    //   - Noon-anchored (+12h = 1793462400 - 18000 = 1793444400) stays Saturday Oct 31 11:00!
+    var satEdtMidnightUtc = 1793419200;
+    var anchoredUtc = DaySteps.historyNoonAnchorSec(satEdtMidnightUtc);
+    var estLocalSec = anchoredUtc - 18000;
+    var pstLocalSec = anchoredUtc - 28800; // Even flying from EDT (-4) to PST (-8) stays Oct 31 08:00!
+    var oct31EpochDays = (satEdtMidnightUtc - 14400) / 86400;
+    Test.assertEqual(estLocalSec / 86400, oct31EpochDays);
+    Test.assertEqual(pstLocalSec / 86400, oct31EpochDays);
     return true;
 }

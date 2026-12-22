@@ -53,8 +53,8 @@ const Pal = moduleFrom('Pal', 'INK,WHITE_GLASS,DIM,DIMMER,SUBTLE,CORAL,TEMP,GOLD
 const Lay = moduleFrom('Lay', 'SPARK_INNER_X,SPARK_OUTER_X,VIT_OUTER_X,HISTORY_SAMPLES,VIT_Y,REC_Y,REC_PILL_W,REC_PILL_H,UV_TOP_Y,CONTENT_R,WING_LBL_Y,WING_VAL_Y,WING_RING_HALF_W,SOLAR_TIME_Y,SUN_LBL_Y,SUN_VAL_Y,SUN_COL1_X,SUN_COL2_X,SUN_COL3_X,SUN_DIV1_X,SUN_DIV2_X', 'SkyRingView');
 const Fmt = moduleFrom('Fmt', 'round,clock12,duration');
 const ChartColors = moduleFrom('ChartColors', 'heartRate,stress,steps,PURPLE,BLUE,GREEN,YELLOW,ORANGE,RED');
-const DaySteps = moduleFrom('DaySteps', 'dayNumber,summarize,summarizeWithGoals');
-const RecoveryTime = moduleFrom('RecoveryTime', 'validHours,isActive,displayHours');
+const DaySteps = moduleFrom('DaySteps', 'historyNoonAnchorSec,dayNumber,summarize,summarizeWithGoals');
+const RecoveryTime = moduleFrom('RecoveryTime', 'validHours,isActive');
 
 // Integer bucket indexing uses Monkey C Number / Number truncation.
 function HistoryBuckets(now, min, max) {
@@ -125,17 +125,21 @@ assert.equal(DaySteps.dayNumber(2024,3,1)-DaySteps.dayNumber(2024,2,28), 2);
 assert.equal(DaySteps.dayNumber(2026,3,9)-DaySteps.dayNumber(2026,3,8), 1);
 assert.equal(DaySteps.dayNumber(2026,11,2)-DaySteps.dayNumber(2026,11,1), 1);
 assert.equal(DaySteps.dayNumber(2027,1,1)-DaySteps.dayNumber(2026,12,31), 1);
-console.log('PASS dated adaptive goals, sparse days, duplicates, today ownership, and midnight/calendar rollover');
+// Verify Fall-Back DST (Oct 31 00:00 EDT = 1793419200Z read in EST UTC-5) stays Oct 31 via +12h noon anchor
+const oct31EdtMid = 1793419200;
+assert.equal(Math.floor((DaySteps.historyNoonAnchorSec(oct31EdtMid) - 18000) / 86400),
+    Math.floor((oct31EdtMid - 14400) / 86400), 'Noon anchor prevents Fall-Back DST off-by-one day shift');
+console.log('PASS dated adaptive goals, sparse days, duplicates, today ownership, Fall-Back DST noon anchor, and midnight/calendar rollover');
 
 for (const hours of [0,1,7,96]) {
     assert.equal(RecoveryTime.validHours(hours),hours);
-    assert.deepEqual(RecoveryTime.displayHours(hours), {value:String(hours),unit:'h',label:hours===0?'READY':'RECOVERY'});
+    assert.equal(RecoveryTime.isActive(hours), hours > 0);
 }
 for (const invalid of [null,-1,'7',7.5,NaN,Infinity,false]) {
     assert.equal(RecoveryTime.validHours(invalid),null);
-    assert.deepEqual(RecoveryTime.displayHours(invalid), {value:'--',unit:null,label:'RECOVERY'});
+    assert.equal(RecoveryTime.isActive(invalid),false);
 }
-console.log('PASS raw whole-hour recovery contract: 0h READY, positive hours RECOVERY, explicit units, unknown invalid readings');
+console.log('PASS raw whole-hour recovery contract: 0h inactive, positive hours active, unknown invalid readings');
 
 const view = source('SkyRingView');
 function methodText(name) {
@@ -239,7 +243,7 @@ assert(noStressValue.values.every(v=>v===null),'Missing native stress must not u
 const limited=collect(Array.from({length:Lay.HISTORY_SAMPLES+50},()=>sample(end,60)));
 assert.equal(limited.calls.next,Lay.HISTORY_SAMPLES,'Collector must have a hard native iteration bound');
 assert.equal(limited.values[23],60);
-assert.equal(Lay.HISTORY_SAMPLES,1024);
+assert.equal(Lay.HISTORY_SAMPLES,360);
 for(const opts of [{noModule:true},{noStress:true},{nullIterator:true},{throwGet:true},{throwNext:true}]) {
     assert.equal(collect([],true,opts).values,null,'Unavailable native stress stays unavailable');
 }
@@ -284,98 +288,97 @@ assert.deepEqual(historyCache.at(1601).hr,[1600,false]);
 console.log('PASS actual refresh cache: single-pass IPC, paired series rebuilds, five-minute cadence, and rollback reset');
 
 const updateText=methodText('onUpdate');
-assert(updateText.includes('var key = nowSec / 60;'), 'Review changed minute-cache arithmetic');
+assert(updateText.includes('var key = (nowSec / 60).toNumber();'), 'Review changed minute-cache arithmetic');
 const integration=eval(`(()=>{
-    var t=600, mode=2, native=7, fullReads=0, recoveryReads=0, mRecoveryHours=null;
-    var mLastDisplayMode=0, mLastFrameAt=-1, mRefreshKey=-1, mHrHistoryPollAt=-1;
-    var mComplicationsDirty=false, mAstro={}, redraws=0;
-    var System={DISPLAY_MODE_OFF:0,DISPLAY_MODE_LOW_POWER:1,DISPLAY_MODE_HIGH_POWER:2,getClockTime:()=>({})};
+    var t=600, mode=2, native=7, hrLive=74, fullReads=0, wakeReads=0, faceRenders=0, blits=0, mRecoveryHours=null;
+    var mLastDisplayMode=0, mLastFrameAt=-1, mRefreshKey=-1, mVitalsRev=0, mHrHistoryPollAt=-1;
+    var mLocApprox=false, mAstro={trueMin:780, solarOffsetSec:0};
+    var mFrameBufRef=null, mFrameCacheValid=false, mCachedMinKey=-1, mCachedRev=-1, mCachedSolarMin=-2, mCachedHr=-2;
+    var useBuf=true;
+    var fakeBmp={getDc:()=>({getWidth:()=>454,getHeight:()=>454,setColor(){},clear(){},setAntiAlias(){}})};
+    var System={DISPLAY_MODE_OFF:0,DISPLAY_MODE_LOW_POWER:1,DISPLAY_MODE_HIGH_POWER:2,getClockTime:()=>({hour:12,min:0})};
+    var Graphics={COLOR_BLACK:0};
     var Time={now:()=>({value:()=>t})};
+    var Astro={solarMinuteAt:(u,off)=>Math.trunc(((u+off)%86400+86400)%86400/60)};
     var ActivityMonitor={getInfo:()=>{
-        recoveryReads++;
         if(native==='throw') throw Error('unavailable');
         return {timeToRecovery:native};
     }},Toybox={ActivityMonitor};
-    var WatchUi={requestUpdate:()=>redraws++};
-    var displayMode=()=>mode, isAwake=()=>mode===2, readStress=()=>{};
-    var drawRing=()=>{}, drawHeader=()=>{}, drawVitals=()=>{}, drawRowA=()=>{};
-    var drawEnv=()=>{};
+    var displayMode=()=>mode, isAwake=()=>mode===2, readStress=()=>{}, readActivityFrom=()=>{};
+    var currentHr=()=>hrLive;
+    var resolveFrameBuffer=()=>useBuf?fakeBmp:null;
+    var renderFace=()=>{faceRenders++;};
     ${methodText('readRecoveryFrom')}
-    ${methodText('readRecovery')}
-    ${methodText('onComplicationChanged')}
-    var refresh=now=>{ fullReads++; readRecovery(); };
-    ${updateText.replace('var key = nowSec / 60;', 'var key = Math.trunc(nowSec / 60);')}
+    ${methodText('refreshWakeVitals')}
+    var refresh=now=>{ fullReads++; refreshWakeVitals(now); wakeReads--; };
+    var origRefreshWake=refreshWakeVitals;
+    refreshWakeVitals=now=>{ wakeReads++; origRefreshWake(now); };
+    ${updateText}
     return {
-        notify:()=>{onComplicationChanged({});return {recoveryReads,redraws};},
-        frame:(at,display,value)=>{
-            t=at;mode=display;native=value;
-            var draws=0;
-            onUpdate({setColor(){draws++;},clear(){draws++;},getWidth:()=>454,getHeight:()=>454});
-            return {fullReads,recoveryReads,value:mRecoveryHours,draws};
+        frame:(at,display,value,hr=74)=>{
+            t=at;mode=display;native=value;hrLive=hr;
+            var clears=0;
+            onUpdate({
+                setColor(){},clear(){clears++;},
+                drawBitmap(){blits++;},
+                getWidth:()=>454,getHeight:()=>454
+            });
+            return {fullReads,wakeReads,faceRenders,blits,value:mRecoveryHours,clears};
         }
     };
 })()`);
-assert.deepEqual(integration.frame(600,2,7),{fullReads:1,recoveryReads:1,value:7,draws:2},
-    'Seven native hours must display immediately on wake');
-assert.equal(integration.frame(601,2,0).value,7,'Ordinary second frames retain the minute cache');
-assert.deepEqual(integration.notify(),{recoveryReads:1,redraws:1},'Stress callback must not read recovery');
-assert.equal(integration.frame(601,2,0).recoveryReads,1,'Stress refresh must not read recovery');
-for(let t=602;t<660;t++) assert.equal(integration.frame(t,2,0).recoveryReads,1,
-    'No +1/+3 rechecks or second-by-second recovery polling');
-assert.deepEqual(integration.frame(660,2,0),{fullReads:2,recoveryReads:2,value:0,draws:2});
-assert.equal(integration.frame(661,1,7).recoveryReads,2);
-assert.deepEqual(integration.notify(),{recoveryReads:2,redraws:1},'Asleep callback must not wake or read');
-assert.equal(integration.frame(662,0,7).draws,0);
-assert.equal(integration.frame(663,2,7).value,7,'Wake must refresh native hours');
-assert.equal(integration.notify().recoveryReads,3);
-assert.equal(integration.frame(664,2,0).value,7);
-assert.deepEqual(integration.frame(650,2,0),{fullReads:4,recoveryReads:4,value:0,draws:2},
-    'Clock rollback must replace stale recovery immediately');
-assert.equal(integration.frame(651,2,1).recoveryReads,4);
-assert.deepEqual(integration.frame(657,2,1),{fullReads:5,recoveryReads:5,value:1,draws:2},
-    'A resume gap without callbacks still refreshes native hours');
-assert.deepEqual(integration.frame(720,2,'throw'),{fullReads:6,recoveryReads:6,value:null,draws:2},
-    'Native failure must clear the cached reading');
+// Frame 1 at t=600 (wake): 1 full astronomy refresh, 1 face render into BufferedBitmap, 1 blit
+assert.deepEqual(integration.frame(600,2,7,74),{fullReads:1,wakeReads:0,faceRenders:1,blits:1,value:7,clears:0});
+// Frames 2..10 (t=601..609) with unchanged HR=74: ZERO new face renders (pure BufferedBitmap blit!)
+for(let t=601;t<610;t++) {
+    const r = integration.frame(t,2,0,74);
+    assert.equal(r.fullReads, 1);
+    assert.equal(r.faceRenders, 1, 'Unchanged 1-Hz awake frames must blit BufferedBitmap without re-rendering');
+}
+// Live HR changes 74 -> 76 at t=610: invalidates frame cache cleanly and renders once
+assert.equal(integration.frame(610,2,0,76).faceRenders, 2);
+// Sleep (LOW_POWER = 1) clears screen to black and invalidates frame cache; OFF (0) does nothing
+assert.equal(integration.frame(611,1,9,76).clears, 1);
+assert.equal(integration.frame(612,0,9,76).clears, 0);
+// Same-minute wake at t=615: preserves 1-minute astronomy cache (fullReads stays 1!) while refreshing wake vitals!
+const sameMinWake = integration.frame(615,2,9,76);
+assert.equal(sameMinWake.fullReads, 1, 'Same-minute wake must NOT recompute 120-term Meeus astronomy');
+assert.equal(sameMinWake.wakeReads, 1, 'Same-minute wake MUST refresh lightweight live vitals');
+assert.equal(sameMinWake.value, 9, 'Recovery hours update immediately on same-minute wake');
+// Next minute rollover at t=660: triggers full refresh #2
+assert.equal(integration.frame(660,2,4,76).fullReads, 2);
+assert.equal(integration.frame(660,2,4,76).value, 4);
+// Clock rollback at t=650: triggers full refresh #3 immediately
+assert.equal(integration.frame(650,2,2,76).fullReads, 3);
+// Native failure clears cached recovery cleanly
+assert.equal(integration.frame(720,2,'throw',76).value, null);
+console.log('PASS BufferedBitmap 1-Hz blit cache, same-minute wake astronomy preservation, and rollback safety');
 
-// Exercise the real ActivityMonitor reader independently of rendering.
-function recoveryReadHarness() {
-    return eval(`(()=>{
-        var mRecoveryHours=null,hours=null,options={},hourReads=0;
-        var ActivityMonitor={getInfo:()=>{
-            hourReads++;
-            if(options.hoursThrows) throw Error('missing');
-            if(options.infoNull) return null;
-            return options.noField?{}:{timeToRecovery:hours};
-        }};
-        var Toybox={ActivityMonitor};
-        ${methodText('readRecoveryFrom')}
-        ${methodText('readRecovery')}
-        return {read:(hourValue,opts={})=>{
-            hours=hourValue;options=opts;
-            Toybox=opts.noModule?{}:{ActivityMonitor};
-            readRecovery();
-            return {hours:mRecoveryHours,hourReads,display:RecoveryTime.displayHours(mRecoveryHours)};
-        }};
-    })()`);
-}
-const nativeRecovery=recoveryReadHarness();
-for(const hours of [7,1,0]) {
-    assert.deepEqual(nativeRecovery.read(hours).display,{value:String(hours),unit:'h',label:hours===0?'READY':'RECOVERY'});
-}
-for(const invalid of [null,-1,7.5,'7',NaN,Infinity,false]) {
-    nativeRecovery.read(7);
-    assert.deepEqual(nativeRecovery.read(invalid).display,{value:'--',unit:null,label:'RECOVERY'},
-        'Invalid values must clear a previously valid native reading');
-}
-for(const opts of [{hoursThrows:true},{infoNull:true},{noField:true},{noModule:true}]) {
-    nativeRecovery.read(7);
-    assert.equal(nativeRecovery.read(7,opts).display.value,'--');
-}
-const beforeAbsent=nativeRecovery.read(7).hourReads;
-assert.equal(nativeRecovery.read(7,{noModule:true}).hourReads,beforeAbsent);
-console.log('PASS actual recovery reader: raw 0h/1h/7h, unavailable module/field/error handling, and clearing stale values');
+// Verify crash-proof readStress on non-numeric String Complication.value ("--"), 60s history cooldown, & rollback guard!
+const stressHarness=eval(`(()=>{
+    var mStress=null, mStressAt=0, mStressHistPollAt=-1, mStressId={}, compVal=null, histCalls=0, histSample=null;
+    var Lay={HOLD_SEC:1800};
+    var Complications={getComplication:()=>({value:compVal})};
+    var SensorHistory={ORDER_NEWEST_FIRST:1,getStressHistory:()=>{histCalls++;return histSample;}};
+    var Toybox={SensorHistory};
+    var Time={Duration:function(s){this.s=s;}};
+    var firstValid=it=>it;
+    var isMcNumber=v=>typeof v==='number'&&Number.isInteger(v);
+    var isMcFloat=v=>typeof v==='number';
+    ${translate(block(view, 'function readStress(')).replace(/^/, 'function readStress(now){').concat('}')}
+    return {
+        run:(nowSec,cv,hs=null)=>{compVal=cv;histSample=hs;readStress({value:()=>nowSec});return {stress:mStress,at:mStressAt,histCalls};}
+    };
+})()`);
+// Non-numeric string "--" MUST NOT crash with UnexpectedTypeException!
+assert.equal(stressHarness.run(1000,'--',null).stress, null);
+assert.equal(stressHarness.run(1010,'--',null).histCalls, 1, '60s cooldown prevents SensorHistory thrashing while moving');
+assert.equal(stressHarness.run(1070,'--',[48,1060]).stress, 48);
+// Backward clock sync below mStressAt clears stale stress immediately
+assert.equal(stressHarness.run(900,null,null).stress, null, 'Clock rollback must expire future-stamped stress');
+console.log('PASS crash-safe Complication.value validation, 60s SensorHistory cooldown, and clock-rollback expiry');
 
-// Stress is the only complication. Failure to subscribe cannot invalidate its ID.
+// Stress complication ID initialization: zero 24/7 subscribeToUpdates push subscriptions!
 function initializeComplications(fault='') {
     let mStressId=null,mSavedLoc=null,subscriptions=[],callbackCalls=0,storageReads=0;
     const WatchFace={initialize(){}};
@@ -383,39 +386,40 @@ function initializeComplications(fault='') {
     const Complications={
         COMPLICATION_TYPE_STRESS:22,
         Id:function(type){if(fault==='id')throw Error('id');this.type=type;},
-        registerComplicationChangeCallback(){callbackCalls++;if(fault==='callback')throw Error('callback');},
-        subscribeToUpdates(id){subscriptions.push(id.type);if(fault==='subscription')throw Error('subscription');return fault!=='false';}
+        registerComplicationChangeCallback(){callbackCalls++;},
+        subscribeToUpdates(id){subscriptions.push(id.type);return true;}
     };
     const Toybox=fault==='noModule'?{}:{Complications};
-    eval(methodText('initialize').replace('method(:onComplicationChanged)','()=>{}')+';initialize();');
+    eval(methodText('initialize')+';initialize();');
     assert.equal(storageReads,1,'Saved location must be loaded once at startup');
     assert.deepEqual(mSavedLoc,[36.075,-79.10]);
     return {stress:mStressId?.type??null,subscriptions,callbackCalls};
 }
-for(const fault of ['', 'callback','subscription','false']) {
-    assert.deepEqual(initializeComplications(fault),{stress:22,subscriptions:[22],callbackCalls:1});
-}
-assert.deepEqual(initializeComplications('id'),{stress:null,subscriptions:[],callbackCalls:1});
+assert.deepEqual(initializeComplications(''),{stress:22,subscriptions:[],callbackCalls:0});
+assert.deepEqual(initializeComplications('id'),{stress:null,subscriptions:[],callbackCalls:0});
 assert.deepEqual(initializeComplications('noModule'),{stress:null,subscriptions:[],callbackCalls:0});
-console.log('PASS stress-only complication initialization: independent ID, callback and subscription failure isolation');
+console.log('PASS zero-push complication initialization: zero 24/7 subscribeToUpdates background wakeups');
 
 for(const file of fs.readdirSync(path.join(root,'source')).filter(f=>f.endsWith('.mc'))) {
     const code=fs.readFileSync(path.join(root,'source',file),'utf8').replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g,'');
     assert(!/Toybox\.Timer|new\s+(?:Timer\.)?Timer\b/.test(code), 'Unexpected timer in '+file);
+    assert(!/WatchUi\.requestUpdate\s*\(/.test(code), 'Unexpected redundant WatchUi.requestUpdate() in '+file);
+    assert(!/subscribeToUpdates\s*\(/.test(code), 'Unexpected 24/7 background subscribeToUpdates in '+file);
+    assert(!/\.dst\b/.test(code), 'Broken hardware ClockTime.dst must not be used in '+file);
 }
-assert(!/requestUpdate\(/.test(methodText('readRecovery')));
-assert(!/requestUpdate\(/.test(methodText('onUpdate')));
+const manifestXml = fs.readFileSync(path.join(root, 'manifest.xml'), 'utf8');
+assert(!/Positioning/.test(manifestXml), 'Unused Positioning permission must not be requested in manifest.xml');
 assert(/mBarGoals\s*=\s*summary\[:goals\]/.test(view));
 assert(/var dayGoal = \(h has :stepGoal\) \? h.stepGoal : null;/.test(view));
-console.log('PASS actual awake/update wiring: zero timers anywhere, wake/minute-only recovery, stress callback isolation, OFF/LOW early returns');
+console.log('PASS static power & safety audit: zero timers, zero redundant requestUpdate, zero push subscriptions, zero clock.dst, clean manifest');
 
 // Verify Sundial 12h hero header, side Local clock, INCL/PEAK/countdown, and conditional Recovery box!
 const uiHarness=eval(`(()=>{
     var mIs24=false, mLocApprox=false, mDowStr='SUN', mDayMonStr='NOV 29';
     var mAstro={trueMin:13*60+19, solarOffsetSec:null, alt:32.1, peak:32.4, hRise:68.0, sunUp:true, nextMin:269};
     var mStress=63, mHrSpark=null, mStressSpark=null;
-    var fHero='h94',fTime='t78',fN48='n48',fN42='n42',fN38='n38',fN34='n34',fN28='n28',fL22='l22',fL20='l20',fI34='i34',fI22='i22',fI16='i16';
-    var aHero=80,aTime=66,aN48=40,aN42=35,aN38=32,aN34=28,aN28=24,aL22=19,aL20=17;
+    var fHero='h94',fTime='t78',fN48='n48',fN42='n42',fN38='n38',fN34='n34',fN28='n28',fN25='n25',fL22='l22',fL20='l20',fI34='i34',fI22='i22',fI16='i16';
+    var aHero=80,aTime=66,aN48=40,aN42=35,aN38=32,aN34=28,aN28=24,aN25=22,aL22=19,aL20=17;
     var Astro={solarMinuteAt:(u,off)=>Math.trunc(((u+off)%86400+86400)%86400/60)};
     var events=[];
     var currentHr=()=>77;
@@ -427,6 +431,7 @@ const uiHarness=eval(`(()=>{
     var dc={setPenWidth(){},setColor(){},drawLine(){}};
     ${methodText('localClockParts')}
     ${methodText('drawHeader')}
+    ${methodText('drawVitalsWithHr')}
     ${methodText('drawVitals')}
     return {
         header:(opts={})=>{
@@ -464,8 +469,9 @@ assert(hEvents.some(e=>e.s==='12:00') && hEvents.some(e=>e.s==='AM'),'Solar midn
 assert(hEvents.some(e=>e.s==='TO SUNRISE') && hEvents.some(e=>e.s==='8h 52m'),'Nighttime countdown must flip to TO SUNRISE');
 
 hEvents=uiHarness.header({approx:true,astro:{trueMin:13*60+19}});
-assert(hEvents.some(e=>e.s==='~1:19'),'Approximate location retains ~ prefix on 12h solar time');
-assert(hEvents.some(e=>e.s==='location needed'),'Approximate location suppresses latitude-dependent angles');
+assert(hEvents.some(e=>e.s==='--:--'),'Missing location renders honest --:-- with zero meridian/DST guesswork');
+assert(!hEvents.some(e=>e.s==='AM' || e.s==='PM'),'Missing location suppresses guessed solar AM/PM');
+assert(hEvents.some(e=>e.s==='location needed'),'Missing location suppresses latitude-dependent angles');
 
 let vEvents=uiHarness.vitals();
 assert(vEvents.some(e=>e.ch==='H' && e.x===227-Lay.VIT_OUTER_X),'Heart icon anchors left bookend');
@@ -479,7 +485,7 @@ assert(!/COMPLICATION_TYPE_RECOVERY_TIME|\bmRecId\b|\bmRecoveryMin\b|RecoveryRea
     'Recovery must use raw ActivityMonitor hours only');
 assert(!/validMinutes|function display\(/.test(source('RecoveryTime')),
     'Minute formatting must be removed from the raw-hour recovery module');
-assert(!/Complications|requestUpdate|println/.test(methodText('readRecovery')),
+assert(!/Complications|requestUpdate|println/.test(methodText('readRecoveryFrom')),
     'Recovery must not use complications, force redraws, or retain diagnostic logging');
 assert(!/\b(drawStatus|drawSegments|buildHrSpark|mBattery|mBat|mElev|mStatuteDist|drawRowB|mCal|mFloors|mIntWeek|mIntGoal|MoistureRotation|mMoistureTimer)\b/.test(codeOnly),
     'Removed footer, RowB (intensity/calories/floors), or moisture rotation code unexpectedly remains');

@@ -21,7 +21,7 @@ function stressHistoryKeepsMeasuredZeroAndMissingGaps(logger) {
     Test.assertEqual(out.size(), 24);
     Test.assertEqual(out[0], 0.0);
     Test.assertEqual(out[1], 50.0);
-    for (var i = 2; i < 23; i++) { Test.assertEqual(out[i], null); }
+    for (var i = 2; i < 23; i++) { Test.assert(out[i] == null); }
     Test.assertEqual(out[23], 100.0);
     return true;
 }
@@ -42,7 +42,7 @@ function historyTenMinuteEdgesAndWindowBoundsAreStable(logger) {
     var out = h.finish();
     Test.assertEqual(out[0], 10.0);
     Test.assertEqual(out[1], 30.0);
-    Test.assertEqual(out[22], null);
+    Test.assert(out[22] == null);
     Test.assertEqual(out[23], 75.0);
     // Repeated reads do not divide an already-averaged result a second time.
     Test.assertEqual(h.finish()[23], 75.0);
@@ -60,9 +60,9 @@ function heartRateHistoryRejectsMissingAndInvalidSamples(logger) {
     h.add(600, 60);
     h.add(601, 80.0);
     var out = h.finish();
-    Test.assertEqual(out[0], null);
+    Test.assert(out[0] == null);
     Test.assertEqual(out[1], 70.0);
-    Test.assertEqual(out[23], null);
+    Test.assert(out[23] == null);
     return true;
 }
 
@@ -78,6 +78,6 @@ function historyFreshBuildAfterClockRollbackHasNoFutureTail(logger) {
     corrected.add(correctedNow - 3600, 15);
     var out = corrected.finish();
     Test.assertEqual(out[18], 15.0);
-    Test.assertEqual(out[23], null);
+    Test.assert(out[23] == null);
     return true;
 }

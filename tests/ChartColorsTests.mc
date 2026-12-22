@@ -49,10 +49,9 @@ function stepsChangeColorOnlyAtAKnownPositiveGoal(logger) {
 
 (:test)
 function weatherColorsCompareGlyphContentsAcrossAllocations(logger) {
-    var glyphs = ["c", "p", "t", "n", "q", "C", "f", "r", "s", "w"];
+    var glyphs = ["c", "p", "t", "C", "f", "r", "s", "w"];
     var expected = [ChartColors.WEATHER_SUN, ChartColors.WEATHER_SUN,
-        ChartColors.WEATHER_SUN, ChartColors.WEATHER_MOON,
-        ChartColors.WEATHER_MOON, ChartColors.WEATHER_CLOUD,
+        ChartColors.WEATHER_SUN, ChartColors.WEATHER_CLOUD,
         ChartColors.WEATHER_FOG, ChartColors.WEATHER_RAIN,
         ChartColors.WEATHER_SNOW, ChartColors.WEATHER_WIND];
     for (var i = 0; i < glyphs.size(); i++) {

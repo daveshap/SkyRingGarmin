@@ -139,24 +139,24 @@ module Lunar {
         2, -2, 0, 1, 107
     ];
 
-    function sinD(x) { return Math.sin(x.toDouble() * RAD).toDouble(); }
-    function cosD(x) { return Math.cos(x.toDouble() * RAD).toDouble(); }
-    function atanD(y, x) { return (Math.atan2(y, x) / RAD).toDouble(); }
-    function asinD(x) {
+    function sinD(x as Numeric) as Double { return Math.sin(x.toDouble() * RAD).toDouble(); }
+    function cosD(x as Numeric) as Double { return Math.cos(x.toDouble() * RAD).toDouble(); }
+    function atanD(y as Numeric, x as Numeric) as Double { return (Math.atan2(y, x) / RAD).toDouble(); }
+    function asinD(x as Numeric) as Double {
         var v = x.toDouble();
         if (v > 1.0d) { v = 1.0d; }
         if (v < -1.0d) { v = -1.0d; }
         return (Math.asin(v) / RAD).toDouble();
     }
-    function wrap(x) {
+    function wrap(x as Numeric) as Double {
         var v = x.toDouble();
         var a = v - (v / 360.0d).toLong() * 360.0d;
         return (a < 0.0d) ? a + 360.0d : a;
     }
-    function signed(x) { var a = wrap(x); return a > 180.0d ? a - 360.0d : a; }
+    function signed(x as Numeric) as Double { var a = wrap(x); return a > 180.0d ? a - 360.0d : a; }
 
     // Geocentric equatorial coordinates of date, distance, ecliptic phase.
-    function coordinates(unix) as Array {
+    function coordinates(unix as Number) as Array {
         var d = (unix.toDouble() + TT_MINUS_UTC) / 86400.0d - 10957.5d;
         var t = d / 36525.0d;
         var t2 = t * t;
@@ -207,7 +207,7 @@ module Lunar {
     // Closed-form 1-step Newton refinement for days until the next syzygy
     // (Full Moon at 180 deg while waxing; New Moon at 360/0 deg while waning).
     // Uses zero loops and agrees with USNO syzygy instants to within ~15 minutes.
-    function syzygyDays(unix, phaseNow as Double) as Float {
+    function syzygyDays(unix as Number, phaseNow as Double) as Float {
         var waxing = phaseNow < 180.0d;
         var target = waxing ? 180.0d : 360.0d;
         var rem = target - phaseNow;
@@ -248,7 +248,7 @@ module Lunar {
         return dt1.toFloat();
     }
 
-    function position(unix, lat, lon) as Dictionary {
+    function position(unix as Number, lat as Numeric, lon as Numeric) as Dictionary {
         var c = coordinates(unix);
         var d = unix.toDouble()/86400.0d-10957.5d;
         var t = d/36525.0d;
