@@ -91,10 +91,12 @@ function lunarAboveHorizonAfterUSNORise(logger) {
 
 (:test)
 function celestialCrownCountdownsMatchUSNO(logger) {
-    // 2026-11-29 18:14 UTC: 22 days before Dec 21 Solstice, 9 days before Dec 9 New Moon.
+    // 2026-11-29 18:14 UTC: 22 days before Dec 21 Yule (270 deg), 9 days before Dec 9 New Moon.
     var a = Astro.compute(1795976040, 36.075, -79.10, -18000);
-    Test.assertEqual(a[:seasonIsSol], true);
-    Test.assertEqual(a[:seasonDays], 22);
+    Test.assertEqual(a[:sabbatIdx], 6); // YULE (270 deg)
+    Test.assert(Astro.sabbatName(a[:sabbatIdx] as Number, false).equals("YULE"));
+    Test.assert(Astro.sabbatName(a[:sabbatIdx] as Number, true).equals("LITHA"));
+    Test.assertEqual(a[:sabbatDays], 22);
     Test.assertEqual(a[:waxing], false);
     Test.assertEqual(a[:syzygyDays], 9);
 
@@ -103,5 +105,39 @@ function celestialCrownCountdownsMatchUSNO(logger) {
     var preSet = Astro.compute(1790291220, 36.075, -79.10, -14400);
     Test.assertEqual(preSet[:sunUp], true);
     Test.assert(Fmt.round(preSet[:alt] as Float) >= 0);
+    return true;
+}
+
+(:test)
+function wheelOfTheYearMultiYearAccuracy(logger) {
+    // 2026-12-21 17:50Z (3h before Yule) -> YULE 0d; 23:50Z (3h after Yule) -> IMBOLC 44d (Feb 4 2027)
+    var preYule = Astro.compute(1797875400, 36.075, -79.10, -18000);
+    var postYule = Astro.compute(1797897000, 36.075, -79.10, -18000);
+    Test.assert(Astro.sabbatName(preYule[:sabbatIdx] as Number, false).equals("YULE"));
+    Test.assertEqual(preYule[:sabbatDays], 0);
+    Test.assert(Astro.sabbatName(postYule[:sabbatIdx] as Number, false).equals("IMBOLC"));
+    Test.assertEqual(postYule[:sabbatDays], 44);
+
+    // 2027-03-20 17:00Z (3.5h before Ostara 0 deg) -> OSTARA 0d; 23:30Z -> BELTANE 46d (May 5 2027)
+    var preOst = Astro.compute(1805562000, 36.075, -79.10, -14400);
+    var postOst = Astro.compute(1805585400, 36.075, -79.10, -14400);
+    Test.assert(Astro.sabbatName(preOst[:sabbatIdx] as Number, false).equals("OSTARA"));
+    Test.assertEqual(preOst[:sabbatDays], 0);
+    Test.assert(Astro.sabbatName(postOst[:sabbatIdx] as Number, false).equals("BELTANE"));
+    Test.assertEqual(postOst[:sabbatDays], 46);
+
+    // Leap year 2028-05-04 20:00Z (3.3h before Beltane 45 deg) -> BELTANE 0d; 2028-05-05 03:00Z -> LITHA 47d
+    var preBel28 = Astro.compute(1841083200, 36.075, -79.10, -14400);
+    var postBel28 = Astro.compute(1841108400, 36.075, -79.10, -14400);
+    Test.assert(Astro.sabbatName(preBel28[:sabbatIdx] as Number, false).equals("BELTANE"));
+    Test.assertEqual(preBel28[:sabbatDays], 0);
+    Test.assert(Astro.sabbatName(postBel28[:sabbatIdx] as Number, false).equals("LITHA"));
+    Test.assertEqual(postBel28[:sabbatDays], 47);
+
+    // 2028-11-06 18:00Z (3.6h before Samhain 225 deg) -> SAMHAIN 0d; Southern Hemisphere = BELTANE 0d!
+    var preSam28 = Astro.compute(1857146400, -33.8688, 151.2093, 39600);
+    Test.assert(Astro.sabbatName(preSam28[:sabbatIdx] as Number, false).equals("SAMHAIN"));
+    Test.assert(Astro.sabbatName(preSam28[:sabbatIdx] as Number, preSam28[:south] as Boolean).equals("BELTANE"));
+    Test.assertEqual(preSam28[:sabbatDays], 0);
     return true;
 }

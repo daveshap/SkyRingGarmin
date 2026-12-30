@@ -52,6 +52,14 @@ function moduleFrom(name, file = name) {
 const Pal = moduleFrom('Pal', 'Fmt'), Fmt = moduleFrom('Fmt');
 const ChartColors = moduleFrom('ChartColors'), Lay = moduleFrom('Lay', 'SkyRingView');
 const RecoveryTime = moduleFrom('RecoveryTime');
+const Astro = {
+    SABBAT_NAMES: ['OSTARA', 'BELTANE', 'LITHA', 'LAMMAS', 'MABON', 'SAMHAIN', 'YULE', 'IMBOLC'].map(mcString),
+    sabbatName(idx, south) {
+        let i = ((idx % 8) + 8) % 8;
+        if (south) i = (i + 4) % 8;
+        return this.SABBAT_NAMES[i];
+    }
+};
 const Graphics = { COLOR_TRANSPARENT: -1, COLOR_BLACK: 0 };
 const view = source('SkyRingView');
 function method(name) {
@@ -122,44 +130,64 @@ for (const [code, expected] of [
 }
 console.log('PASS Sky Ring solar condition marker: weather conditions mapped without duplicating the Moon');
 
-// Top Celestial Crown (SOL/EQU ##d | UV # | FULL/NEW ##d) + 3-field bottom weather + conditional Recovery pill!
+// Top Celestial Crown (Wheel of the Year ##d | UV # | FULL/NEW ##d) + 3-field bottom weather + conditional Recovery pill!
 let mLocApprox = false, mWxAgeMin = 0, mUv = 3, mTempC = 15.6, mHum = 42, mDewC = 2.8, mStatuteTemp = true, mRecoveryHours = 0;
-let mAstro = { seasonIsSol: true, seasonQuad: 2, seasonDays: 22, waxing: true, syzygyDays: 4, south: false };
+let mAstro = { sabbatIdx: 6, sabbatDays: 22, waxing: true, syzygyDays: 4, south: false };
 const tempStr = method('tempStr'), drawThermometerIcon = method('drawThermometerIcon');
-const seasonAccent = method('seasonAccent'), drawTopUv = method('drawTopUv'), drawTopCrown = method('drawTopCrown'), drawEnv = method('drawEnv');
+const sabbatAccent = method('sabbatAccent'), drawTopUv = method('drawTopUv'), drawTopCrown = method('drawTopCrown'), drawEnv = method('drawEnv');
 
 const glyphCall = (cs, ch) => cs.find(c => c.kind === 'glyph' && c.glyph === ch);
 const textCall = (cs, value) => cs.find(c => c.kind === 'text' && c.value === value);
 
 calls = [];
 drawTopCrown(dcMock, 227, 227);
-assert.equal(textCall(calls, 'SOL').color, Pal.SEASON_ICE);
+assert.equal(textCall(calls, 'YULE').color, Pal.SEASON_ICE);
 assert.equal(textCall(calls, '22d').color, Pal.lerp(Pal.SEASON_ICE, Pal.INK, 0.70));
 assert.equal(textCall(calls, 'UV').color, ChartColors.YELLOW);
 assert.equal(textCall(calls, '3').color, Pal.lerp(ChartColors.YELLOW, Pal.INK, 0.65));
 assert.equal(textCall(calls, 'FULL').color, Pal.LUNAR_LABEL);
 assert.equal(textCall(calls, '4d').color, Pal.MOON_LIT);
 
-// Post-solstice + post-full-moon rollover: switches to EQU and NEW!
-mAstro = { seasonIsSol: false, seasonQuad: 3, seasonDays: 89, waxing: false, syzygyDays: 14, south: false };
+// Post-Yule rollover -> IMBOLC, plus longest 7-letter SAMHAIN / BELTANE clamping inside left crown bay!
+mAstro = { sabbatIdx: 7, sabbatDays: 44, waxing: false, syzygyDays: 14, south: false };
 calls = [];
 drawTopCrown(dcMock, 227, 227);
-assert.equal(textCall(calls, 'EQU').color, Pal.MINT);
-assert(textCall(calls, '89d'));
+assert.equal(textCall(calls, 'IMBOLC').color, Pal.SEASON_IMBOLC);
+assert(textCall(calls, '44d'));
 assert.equal(textCall(calls, 'NEW').color, Pal.LUNAR_LABEL);
 assert(textCall(calls, '14d'));
 
-// Unlocated state suppresses UV index to honest UV -- and uses neutral gold SOL/EQU accent
+// 7-letter BELTANE / SAMHAIN must never cross the left divider (227 - 30 - 6 = 191) or inner ring (91)!
+for (const [idx, south, expLbl, expCol] of [
+    [1, false, 'BELTANE', Pal.SEASON_BELTANE],
+    [5, false, 'SAMHAIN', Pal.CORAL],
+    [0, false, 'OSTARA',  Pal.MINT],
+    [3, false, 'LAMMAS',  Pal.SEASON_LAMMAS],
+    [5, true,  'BELTANE', Pal.SEASON_BELTANE]
+]) {
+    mAstro = { sabbatIdx: idx, sabbatDays: 45, waxing: true, syzygyDays: 9, south };
+    calls = [];
+    drawTopCrown(dcMock, 227, 227);
+    const lblC = textCall(calls, expLbl);
+    const valC = textCall(calls, '45d');
+    assert(lblC && valC, `Expected ${expLbl} 45d`);
+    assert.equal(lblC.color, expCol);
+    assert(lblC.x >= 91, `${expLbl} left edge ${lblC.x} clipped inner ring`);
+    assert(valC.x + tw(dcMock, '45d', valC.font) <= 191, `${expLbl} 45d crossed left crown divider`);
+}
+
+// Unlocated state suppresses UV index to honest UV -- and uses neutral gold accent
 mLocApprox = true;
+mAstro = { sabbatIdx: 0, sabbatDays: 44, waxing: false, syzygyDays: 14, south: true };
 calls = [];
 drawTopCrown(dcMock, 227, 227);
 assert(textCall(calls, '--'), 'Unlocated state must suppress UV to --');
-assert.equal(textCall(calls, 'EQU').color, Pal.GOLD);
+assert.equal(textCall(calls, 'OSTARA').color, Pal.GOLD);
 mLocApprox = false;
 
 // Verify brighter Moon palette both above and below horizon!
 assert(Pal.MOON_LIT === 0xFAFCFF && Pal.MOON_LIT_DOWN === 0xCDD6F2, 'Moon palette must use brightened pearl/silver tones');
-console.log('PASS Top Celestial Crown (SOL/EQU ##d | UV # | FULL/NEW ##d) and brightened Moon palette');
+console.log('PASS Top Celestial Crown (8-spoke Wheel of the Year ##d | UV # | FULL/NEW ##d) and brightened Moon palette');
 
 function env(rec = 0) {
     mRecoveryHours = rec;

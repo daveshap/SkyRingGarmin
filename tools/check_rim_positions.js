@@ -9,10 +9,11 @@ Number.prototype.toDouble = function () { return +this; };
 Number.prototype.toFloat = function () { return Math.fround(+this); };
 Number.prototype.toLong = Number.prototype.toNumber = function () { return Math.trunc(+this); };
 Number.prototype.abs = function () { return Math.abs(+this); };
+String.prototype.equals = function (o) { return String(this) === String(o); };
 function translate(s) {
     return s.replace(/^import .*;$/gm, '').replace(/\(:test\)/g, '')
         .replace(/\b(\d+(?:\.\d+)?)d\b/g, '$1').replace(/\bprivate /g, '')
-        .replace(/ as (?:Toybox\.Lang\.|Graphics\.)?(?:Array|Dictionary|Number|Numeric|Boolean|Float|Double|Void|Dc)\b(?:\s*<[^>]+>)?\??/g, '')
+        .replace(/ as (?:Toybox\.Lang\.|Graphics\.)?(?:Array|Dictionary|Number|Numeric|Boolean|Float|Double|String|Void|Dc)\b(?:\s*<[^>]+>)?\??/g, '')
         .replace(/\.size\(\)/g, '.length').replace(/:(\w+)\s*=>/g, '$1:')
         .replace(/\[:(\w+)\]/g, '["$1"]');
 }
@@ -24,7 +25,7 @@ function load(name, exports) {
 }
 const Fmt = { round: x => Math.trunc(x < 0 ? x - 0.5 : x + 0.5) };
 const Lunar = load('Lunar', 'coordinates,position,signed');
-const Astro = load('Astro', 'compute,w180,moonRingAngle,solarMinuteAt');
+const Astro = load('Astro', 'compute,w180,moonRingAngle,solarMinuteAt,sabbatName');
 const Test = { assert: x => assert.ok(x), assertEqual: (a,b) => assert.strictEqual(a,b) };
 const testSource = fs.readFileSync(path.join(root, 'tests/LunarTests.mc'), 'utf8');
 const testNames = [...testSource.matchAll(/\(:test\)\s*function\s+(\w+)\(/g)].map(m => m[1]);
@@ -175,20 +176,37 @@ for(const k of [0,0.05,0.25,0.5,0.75,0.95,1]) {
 }
 console.log('PASS source phase disc: new/quarter/gibbous/full, waxing/waning and hemisphere orientation');
 
-// Verify Solstice/Equinox (SOL/EQU ##d) and Full/New Moon (FULL/NEW ##d) countdowns & rollovers!
+// Verify 8-spoke Astronomical Wheel of the Year & Full/New Moon (FULL/NEW ##d) countdowns & multi-year rollovers!
 const nov29 = Astro.compute(unix('2026-11-29T18:14:00Z'), lat, lon, -18000);
-assert.strictEqual(nov29.seasonIsSol, true, 'Nov 29 approaches December Solstice');
-assert.strictEqual(nov29.seasonDays, 22, 'Nov 29 is 22d before Dec 21 Solstice');
+assert.strictEqual(Astro.sabbatName(nov29.sabbatIdx, false), 'YULE', 'Nov 29 approaches Yule (270 deg)');
+assert.strictEqual(Astro.sabbatName(nov29.sabbatIdx, true), 'LITHA', 'Southern Hemisphere Nov 29 approaches Litha');
+assert.strictEqual(nov29.sabbatDays, 22, 'Nov 29 is 22d before Dec 21 Yule');
 assert.strictEqual(nov29.waxing, false, 'Nov 29 2026 is waning toward Dec 9 New Moon');
 assert.strictEqual(nov29.syzygyDays, 9, 'Nov 29 18:14Z is 9.28d (~9d) before Dec 9 New Moon');
 
-// 3 hours before & 3 hours after Dec 21, 2026 20:50Z Solstice:
+// 3 hours before & 3 hours after Dec 21, 2026 20:56Z Yule (270 deg) -> rolls to IMBOLC (315 deg, Feb 4 2027)
 const preSol = Astro.compute(unix('2026-12-21T17:50:00Z'), lat, lon, -18000);
 const postSol = Astro.compute(unix('2026-12-21T23:50:00Z'), lat, lon, -18000);
-assert.strictEqual(preSol.seasonIsSol, true);
-assert.strictEqual(preSol.seasonDays, 0, 'Solstice day <12h before instant displays SOL 0d');
-assert.strictEqual(postSol.seasonIsSol, false, 'Immediately after Solstice flips to EQU');
-assert.strictEqual(postSol.seasonDays, 89, 'Dec 21 -> Mar 20 Equinox is 89d');
+assert.strictEqual(Astro.sabbatName(preSol.sabbatIdx, false), 'YULE');
+assert.strictEqual(preSol.sabbatDays, 0, 'Yule day <12h before instant displays YULE 0d');
+assert.strictEqual(Astro.sabbatName(postSol.sabbatIdx, false), 'IMBOLC', 'Immediately after Yule flips to IMBOLC');
+assert.strictEqual(postSol.sabbatDays, 44, 'Dec 21 2026 -> Feb 4 2027 Imbolc is 44d');
+
+// Multi-year leap-year check across all 8 astronomical spokes in 2027 & 2028 (leap year) & 2040!
+const expectedOrder = ['IMBOLC', 'OSTARA', 'BELTANE', 'LITHA', 'LAMMAS', 'MABON', 'SAMHAIN', 'YULE'];
+for (const yr of [2027, 2028, 2040]) {
+    let cursor = unix(`${yr}-01-01T00:00:00Z`);
+    const seen = [];
+    for (let k = 0; k < 8; k++) {
+        const cur = Astro.compute(cursor, lat, lon, -18000);
+        const name = Astro.sabbatName(cur.sabbatIdx, false);
+        seen.push(name);
+        assert(cur.sabbatDays >= 30 && cur.sabbatDays <= 48, `${yr} ${name} span ${cur.sabbatDays}d out of orbital range`);
+        // Step past the exact crossing instant (+2 days) so we land cleanly in the next spoke
+        cursor += (cur.sabbatDays + 2) * 86400;
+    }
+    assert.deepStrictEqual(seen, expectedOrder, `All 8 Wheel of the Year spokes must appear in order in ${yr}`);
+}
 
 // 3 hours before & 3 hours after Nov 24, 2026 14:53Z Full Moon:
 const preFull = Astro.compute(unix('2026-11-24T11:53:00Z'), lat, lon, -18000);
@@ -205,7 +223,7 @@ assert.strictEqual(preNew.waxing, false);
 assert.strictEqual(preNew.syzygyDays, 0, 'Hours before New Moon displays NEW 0d');
 assert.strictEqual(postNew.waxing, true, 'Immediately after New Moon flips to FULL');
 assert(postNew.syzygyDays >= 14 && postNew.syzygyDays <= 15, 'New -> Full countdown starts ~15d');
-console.log('PASS Solstice/Equinox (SOL/EQU) & Full/New Moon (FULL/NEW) countdowns and exact boundary rollovers');
+console.log('PASS 8-spoke Wheel of the Year (2026-2040 + leap year) & Full/New Moon countdowns and exact rollovers');
 
 console.log('Reference lunar H='+p.hourAngle.toFixed(5)+' deg, apparent altitude='+p.altitude.toFixed(3)+
     ' deg, illumination='+(100*p.illumination).toFixed(2)+'%, marker x/y='+marker.map(v=>v.toFixed(1)).join('/'));

@@ -25,12 +25,13 @@ module Lay {
     const ICON_SMALL = 26;      // Upgraded 26x26 horizon & solar-noon icons (+18% larger).
     const ICON_ADV = 34;
 
-    // Top 12 o'clock Celestial Crown: Solar Noon + [SOL/EQU ##d | UV # | FULL/NEW ##d]
+    // Top 12 o'clock Celestial Crown: Solar Noon + [Wheel of the Year ##d | UV # | FULL/NEW ##d]
     const NOON_ICON_Y = -192;
     const UV_TOP_Y = -141;
-    const CROWN_LEFT_X = -76;
+    const CROWN_LEFT_X = -82;
     const CROWN_RIGHT_X = 78;
     const CROWN_DIV_X = 30;
+    const CROWN_LEFT_MIN_X = -136; // >= 8px clear of inner CONTENT_R=211 Sky Ring at y=72
 
     // Sundial Hero Clock + Dynamically Centered Left Date & Right Civil ("Atomic") Wings
     const SOLAR_TIME_Y = -72;
@@ -883,15 +884,21 @@ class SkyRingView extends WatchUi.WatchFace {
         drawConditionIconScaled(dc, sx - 17, sy - 17, sunGlyph, sunUp ? 1.0 : 0.55);
     }
 
-    private function seasonAccent(quad as Number, south as Boolean) as Number {
-        var q = south ? ((quad + 2) % 4) : quad;
-        if (q == 0) { return Pal.GOLD; }        // approaching Summer Solstice
-        if (q == 1) { return Pal.RISE_ICON; }   // approaching Autumnal Equinox
-        if (q == 2) { return Pal.SEASON_ICE; }  // approaching Winter Solstice
-        return Pal.MINT;                        // approaching Vernal Equinox
+    // 8-spoke Wheel of the Year seasonal accents (flips +4 mod 8 in Southern Hemisphere)
+    private function sabbatAccent(idx as Number, south as Boolean) as Number {
+        var s = ((idx % 8) + 8) % 8;
+        if (south) { s = (s + 4) % 8; }
+        if (s == 0) { return Pal.MINT; }           // Ostara (Vernal Equinox)
+        if (s == 1) { return Pal.SEASON_BELTANE; } // Beltane (45 deg)
+        if (s == 2) { return Pal.GOLD; }           // Litha (Summer Solstice)
+        if (s == 3) { return Pal.SEASON_LAMMAS; }  // Lammas (135 deg)
+        if (s == 4) { return Pal.RISE_ICON; }      // Mabon (Autumnal Equinox)
+        if (s == 5) { return Pal.CORAL; }          // Samhain (225 deg)
+        if (s == 6) { return Pal.SEASON_ICE; }     // Yule (Winter Solstice)
+        return Pal.SEASON_IMBOLC;                  // Imbolc (315 deg)
     }
 
-    // 3-part Top Celestial Crown: [SOL/EQU ##d] | [UV #] | [FULL/NEW ##d]
+    // 3-part Top Celestial Crown: [Wheel of the Year ##d] | [UV #] | [FULL/NEW ##d]
     private function drawTopCrown(dc as Graphics.Dc, cx as Number, cy as Number) as Void {
         var crownY = cy + Lay.UV_TOP_Y;
         drawTopUv(dc, cx, cy);
@@ -906,16 +913,35 @@ class SkyRingView extends WatchUi.WatchFace {
         dc.drawLine(cx - Lay.CROWN_DIV_X, crownY - 20, cx - Lay.CROWN_DIV_X, crownY - 2);
         dc.drawLine(cx + Lay.CROWN_DIV_X, crownY - 20, cx + Lay.CROWN_DIV_X, crownY - 2);
 
-        // Left: Solstice / Equinox countdown (SOL ##d / EQU ##d; neutral gold if hemisphere unknown)
-        var sLbl = (a[:seasonIsSol] as Boolean) ? "SOL" : "EQU";
-        var sVal = (a[:seasonDays] as Number).format("%d") + "d";
-        var sCol = mLocApprox ? Pal.GOLD : seasonAccent(a[:seasonQuad] as Number, a[:south] as Boolean);
+        // Left: Astronomical Wheel of the Year countdown (full Sabbat name + ##d, dynamically fitted
+        // inside the left crown bay so even 7-letter BELTANE / SAMHAIN clear both ring and divider)
+        var sIdx = a[:sabbatIdx] as Number;
+        var isSouth = (!mLocApprox) && (a[:south] as Boolean);
+        var sLbl = Astro.sabbatName(sIdx, isSouth);
+        var sVal = (a[:sabbatDays] as Number).format("%d") + "d";
+        var sCol = mLocApprox ? Pal.GOLD : sabbatAccent(sIdx, isSouth);
         var sValCol = Pal.lerp(sCol, Pal.INK, 0.70);
+
+        var maxLeftW = (cx - Lay.CROWN_DIV_X - 6) - (cx + Lay.CROWN_LEFT_MIN_X);
+        var sValFont = fN25;
+        var sValAsc = aN25;
+        var sGap = 4;
         var sw1 = tw(dc, sLbl, fL18);
-        var sw2 = tw(dc, sVal, fN25);
-        var sx = (cx + Lay.CROWN_LEFT_X) - (sw1 + 4 + sw2) / 2;
+        var sw2 = tw(dc, sVal, sValFont);
+        if (sw1 + sGap + sw2 > maxLeftW) {
+            sValFont = fL22;
+            sValAsc = aL22;
+            sGap = 3;
+            sw2 = tw(dc, sVal, sValFont);
+        }
+        var sTotW = sw1 + sGap + sw2;
+        var sx = (cx + Lay.CROWN_LEFT_X) - (sTotW / 2);
+        var maxRight = cx - Lay.CROWN_DIV_X - 6;
+        var minLeft = cx + Lay.CROWN_LEFT_MIN_X;
+        if (sx + sTotW > maxRight) { sx = maxRight - sTotW; }
+        if (sx < minLeft) { sx = minLeft; }
         text(dc, sx, crownY, fL18, aL18, sCol, sLbl);
-        text(dc, sx + sw1 + 4, crownY, fN25, aN25, sValCol, sVal);
+        text(dc, sx + sw1 + sGap, crownY, sValFont, sValAsc, sValCol, sVal);
 
         // Right: Next Full / New Moon countdown (FULL ##d / NEW ##d)
         var mLbl = (a[:waxing] as Boolean) ? "FULL" : "NEW";

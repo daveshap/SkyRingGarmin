@@ -8,6 +8,22 @@ module Astro {
 
     const RAD = 0.017453292519943295d;
 
+    // 8 astronomical Wheel of the Year spokes at exact 45-degree solar ecliptic longitudes:
+    //   0: 0 deg (OSTARA), 1: 45 deg (BELTANE), 2: 90 deg (LITHA), 3: 135 deg (LAMMAS),
+    //   4: 180 deg (MABON), 5: 225 deg (SAMHAIN), 6: 270 deg (YULE), 7: 315 deg (IMBOLC)
+    const SABBAT_NAMES = [
+        "OSTARA", "BELTANE", "LITHA", "LAMMAS",
+        "MABON", "SAMHAIN", "YULE", "IMBOLC"
+    ];
+
+    function sabbatName(idx as Number, south as Boolean) as String {
+        var i = ((idx % 8) + 8) % 8;
+        if (south) {
+            i = (i + 4) % 8;
+        }
+        return SABBAT_NAMES[i];
+    }
+
     function w360(x as Numeric) as Double {
         var v = x.toDouble();
         var n = (v / 360.0d).toLong();
@@ -146,20 +162,24 @@ module Astro {
             nextMin = 1;
         }
 
-        // Next Solstice / Equinox countdown via 1-step Newton refinement on solar
-        // apparent ecliptic longitude (90 degJun SOL, 180 Sep EQU, 270 Dec SOL, 360 Mar EQU).
-        var seasonQuad = (sunLon / 90.0d).toNumber() % 4;
-        var targetLon = (seasonQuad + 1) * 90.0d;
-        var isSolstice = (seasonQuad == 0 || seasonQuad == 2);
-        var dtSeason0 = w360(targetLon - sunLon) / 0.98564736d;
-        var dSeason1 = d + dtSeason0;
-        var gSeason1 = w360(357.529d + 0.98560028d * dSeason1);
-        var qSeason1 = w360(280.459d + 0.98564736d * dSeason1);
-        var lonSeason1 = w360(qSeason1 + 1.915d * sind(gSeason1) + 0.020d * sind(2.0d * gSeason1));
-        var seasonSpd = 0.98564736d + 0.03342d * cosd(gSeason1);
-        var seasonDaysF = dtSeason0 + w180(targetLon - lonSeason1) / seasonSpd;
-        if (seasonDaysF < 0.0d) {
-            seasonDaysF = 0.0d;
+        // Next Wheel of the Year Sabbat countdown via 2-step Newton refinement on USNO
+        // apparent solar ecliptic longitude (exact 45-deg orbital spokes, leap-year accurate
+        // every year: 0 Ostara, 45 Beltane, 90 Litha, 135 Lammas, 180 Mabon, 225 Samhain,
+        // 270 Yule, 315 Imbolc).
+        var oct = (sunLon / 45.0d).toNumber() % 8;
+        var sabbatIdx = (oct + 1) % 8;
+        var targetLon = (oct + 1) * 45.0d;
+        var dtSab = w360(targetLon - sunLon) / 0.98564736d;
+        for (var ni = 0; ni < 2; ni++) {
+            var dS = d + dtSab;
+            var gS = w360(357.529d + 0.98560028d * dS);
+            var qS = w360(280.459d + 0.98564736d * dS);
+            var lonS = w360(qS + 1.915d * sind(gS) + 0.020d * sind(2.0d * gS));
+            var spdS = 0.98564736d + 0.03342d * cosd(gS) + 0.000698d * cosd(2.0d * gS);
+            dtSab += w180(targetLon - lonS) / spdS;
+        }
+        if (dtSab < 0.0d) {
+            dtSab = 0.0d;
         }
 
         // Lunar periodic ephemeris: phase, local hour angle, apparent altitude, next syzygy.
@@ -172,9 +192,8 @@ module Astro {
             :trueMin => (trueH * 60.0d).toNumber() % 1440,
             :meanMin => (meanH * 60.0d).toNumber() % 1440,
             :solarOffsetSec => offsetSec,
-            :seasonIsSol => isSolstice,
-            :seasonQuad => seasonQuad,
-            :seasonDays => Fmt.round(seasonDaysF),
+            :sabbatIdx => sabbatIdx,
+            :sabbatDays => Fmt.round(dtSab),
             :hRise => hRise.toFloat(),
             :hGold => hGold.toFloat(),
             :hCivil => hCivil.toFloat(),

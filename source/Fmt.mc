@@ -23,7 +23,10 @@ module Pal {
     const PEAK_TEXT = 0xFFE0A0;
     const ALT_ICON = 0xD9A95C;    // current sun elevation in the solar line
     const ALT_TEXT = 0xFFE0A0;
-    const SEASON_ICE = 0x7FD4FF;  // winter solstice sky-ice label accent
+    const SEASON_ICE = 0x7FD4FF;     // Yule winter solstice sky-ice accent
+    const SEASON_IMBOLC = 0x9EE2FF;  // Imbolc late-winter thaw frost-cyan
+    const SEASON_BELTANE = 0xB8E67A; // Beltane spring blossom yellow-green
+    const SEASON_LAMMAS = 0xFFB04F;  // Lammas first-harvest wheat-amber
     const LUNAR_LABEL = 0xC9B8FF; // lavender-silver FULL / NEW syzygy label
     const MOON_LIT = 0xFAFCFF;      // luminous pearl-white Moon above horizon
     const MOON_LIT_DOWN = 0xCDD6F2; // readable cool silver-lavender Moon below horizon (~82%)
