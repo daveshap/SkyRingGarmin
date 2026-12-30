@@ -484,14 +484,14 @@ class SkyRingView extends WatchUi.WatchFace {
         }
         var la = deg[0].toFloat();
         var lo = deg[1].toFloat();
-        return la.abs() < 89.9 && lo.abs() < 179.9 && !(la == 0.0 && lo == 0.0);
+        return la.abs() < 89.9 && lo.abs() <= 180.0 && !(la == 0.0 && lo == 0.0);
     }
 
     private function firstValid(it, now as Time.Moment) as Array? {
         if (it == null) {
             return null;
         }
-        while (true) {
+        for (var i = 0; i < Lay.HISTORY_SAMPLES; i++) {
             var s = it.next();
             if (s == null) {
                 return null;
@@ -512,7 +512,8 @@ class SkyRingView extends WatchUi.WatchFace {
         var observedAt = nowSec;
         if (mStressId != null) {
             try {
-                var raw = Complications.getComplication(mStressId).value;
+                var comp = Complications.getComplication(mStressId);
+                var raw = (comp != null) ? comp.value : null;
                 if (raw instanceof Number || raw instanceof Float || raw instanceof Double || raw instanceof Long) {
                     var num = (raw as Numeric).toFloat();
                     if (num >= 0.0 && num <= 100.0) {
